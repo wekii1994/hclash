@@ -37,6 +37,19 @@ const desktopPlatforms = [
 
 enum GroupName { GLOBAL }
 
+enum TrafficFeed { off, everySecond, changesOnly }
+
+/// Why a dial failed, spelled as the Core sends it. `handshake`: the path to the
+/// target opened but the exchange over it failed.
+enum ConnectionFailureKind {
+  timeout,
+  refused,
+  unreachable,
+  dns,
+  handshake,
+  other,
+}
+
 enum GroupType {
   @JsonValue('select')
   Selector('select'),
@@ -47,7 +60,9 @@ enum GroupType {
   @JsonValue('load-balance')
   LoadBalance('load-balance'),
   @JsonValue('relay')
-  Relay('relay');
+  Relay('relay'),
+  @JsonValue('smart')
+  Smart('smart');
 
   final String value;
 
@@ -60,6 +75,7 @@ enum GroupType {
       'fallback' => Fallback,
       'load-balance' || 'loadbalance' => LoadBalance,
       'relay' => Relay,
+      'smart' => Smart,
       String() => throw UnimplementedError(),
     };
   }
@@ -101,7 +117,11 @@ extension GroupTypeExtension on GroupType {
       GroupType.values.map((e) => e.toString().split('.').last).toList();
 
   bool get isComputedSelected {
-    return [GroupType.URLTest, GroupType.Fallback].contains(this);
+    return [
+      GroupType.URLTest,
+      GroupType.Fallback,
+      GroupType.Smart,
+    ].contains(this);
   }
 
   static GroupType? getGroupType(String value) {
@@ -119,7 +139,7 @@ enum ViewMode { mobile, laptop, desktop }
 
 enum LogLevel { debug, info, warning, error, silent }
 
-enum RecordTone { neutral, warning, error }
+enum RecordTone { neutral, success, warning, error }
 
 enum RecordFacetKind {
   network,
@@ -134,12 +154,11 @@ enum RecordFacetKind {
   rcode,
 }
 
-enum RecordGrouping { app, host, rule, exit }
-
 extension RecordToneExt on RecordTone {
   Color? accentColor(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return switch (this) {
+      RecordTone.success => colorScheme.success,
       RecordTone.warning => colorScheme.warning,
       RecordTone.error => colorScheme.error,
       RecordTone.neutral => null,
@@ -150,6 +169,7 @@ extension RecordToneExt on RecordTone {
     final colorScheme = Theme.of(context).colorScheme;
     return switch (this) {
       RecordTone.neutral => colorScheme.onSurfaceVariant,
+      RecordTone.success => colorScheme.onSuccessContainer,
       RecordTone.warning => colorScheme.onWarningContainer,
       RecordTone.error => colorScheme.onErrorContainer,
     };
@@ -159,6 +179,7 @@ extension RecordToneExt on RecordTone {
     final colorScheme = Theme.of(context).colorScheme;
     return switch (this) {
       RecordTone.neutral => context.raisedSurfaceLevel.colorOf(colorScheme),
+      RecordTone.success => colorScheme.successContainer,
       RecordTone.warning => colorScheme.warningContainer,
       RecordTone.error => colorScheme.errorContainer,
     };
@@ -170,8 +191,6 @@ enum TrafficUnit { B, KB, MB, GB, TB }
 enum NavigationItemMode { mobile, desktop, more, moreFull }
 
 enum ProxiesSortType { none, delay, name }
-
-enum TunStack { gvisor, system, mixed, mips }
 
 enum AccessControlMode { acceptSelected, rejectSelected }
 
@@ -186,20 +205,7 @@ enum ResultType {
   error,
 }
 
-enum CoreEventType {
-  log,
-  delay,
-  request,
-  requestTraffic,
-  dns,
-  loaded,
-  crash,
-  geoUpdate,
-  routeChanged,
-  dialerLoop,
-}
-
-enum FindProcessMode { always, off }
+enum FindProcessMode { always, strict }
 
 enum InterfaceNameMode { clear, follow, custom }
 
@@ -280,8 +286,12 @@ enum DnsOverrideKey with OverrideKey {
   /// groups or rule sets, which change with every update.
   static const normalProfileKeys = {
     listen,
+    useHosts,
+    useSystemHosts,
     ipv6,
+    respectRules,
     preferH3,
+    cacheAlgorithm,
     enhancedMode,
     fakeIpFilter,
     fakeIpFilterMode,
@@ -342,7 +352,6 @@ enum TunOverrideKey with OverrideKey {
   dnsHijack('dns-hijack'),
   udpTimeout('udp-timeout'),
   disableIcmpForwarding('disable-icmp-forwarding'),
-  gso('gso'),
   includeInterface('include-interface'),
   excludeInterface('exclude-interface'),
   includeUid('include-uid'),
@@ -363,8 +372,7 @@ enum GeneralOverrideKey with OverrideKey {
   testUrl('test-url'),
   unifiedDelay('unified-delay'),
   tcpConcurrent('tcp-concurrent'),
-  ipv6('ipv6'),
-  geodataLoader('geodata-loader');
+  ipv6('ipv6');
 
   const GeneralOverrideKey(this.path);
 
@@ -423,11 +431,12 @@ enum EditorFontSize {
   const EditorFontSize(this.value);
 }
 
-enum AuthorizeCode { none, success, error }
+enum AuthorizeCode { none, success, error, insecureInstallDir }
 
 enum TunAuthorizationState { none, authorized, unauthorized }
 
 enum FunctionTag {
+  scriptNotification,
   updateConfig,
   updateGroups,
   applyProfile,
@@ -458,18 +467,37 @@ enum DashboardWidget {
   proxyGroups,
   connectionStats,
   intranetIp,
-  memoryInfo;
+  memoryInfo,
+  usageToday;
 
   final List<SupportPlatform> platforms;
 
   const DashboardWidget({this.platforms = SupportPlatform.values});
 }
 
+/// How [DashboardWidget.currentOutbound] looks: its backdrop and start button.
+enum StatusCardStyle { classic, bloom }
+
+enum UsagePeriod { day, week, month }
+
 enum DnsQueryInitiator { app, rule, direct, proxy, other }
+
+enum ConnectionEndReason {
+  local,
+  remote,
+  finished,
+  timeout,
+  reset,
+  core,
+  error,
+  failed,
+}
 
 enum IpType { residential, mobile, business, hosting }
 
 enum IpQualityLevel { good, normal, risky }
+
+enum IpFlag { vpn, proxy, tor, abuser }
 
 enum IpQualitySource {
   identMe('ident.me'),
@@ -486,15 +514,11 @@ enum IpQualitySource {
 
 enum IpQualitySourceStatus { noType, timeout, rateLimited, failed, ipMismatch }
 
-enum GeodataLoader { standard, memconservative }
-
 enum GeoResource {
   @JsonValue('mmdb')
   MMDB,
   @JsonValue('asn')
   ASN,
-  @JsonValue('geoip')
-  GEOIP,
   @JsonValue('geosite')
   GEOSITE;
 
@@ -502,7 +526,6 @@ enum GeoResource {
     return switch (value) {
       'mmdb' => GeoResource.MMDB,
       'asn' => GeoResource.ASN,
-      'geo-ip' || 'geoip' => GeoResource.GEOIP,
       'geo-site' || 'geosite' => GeoResource.GEOSITE,
       _ => throw ArgumentError.value(value, 'value', 'Invalid geo resource'),
     };
@@ -514,7 +537,6 @@ extension GeoResourceExt on GeoResource {
     return switch (this) {
       GeoResource.MMDB => 'mmdb',
       GeoResource.ASN => 'asn',
-      GeoResource.GEOIP => 'geoip',
       GeoResource.GEOSITE => 'geosite',
     };
   }
@@ -531,7 +553,7 @@ enum PageLabel {
   requests,
   resources,
   dns,
-  trafficUsage,
+  usage,
 }
 
 enum RuleAction {
@@ -782,7 +804,17 @@ extension RulePayloadErrorExt on RulePayloadError {
   }
 }
 
-enum ExtendType { standard, script }
+enum TailnetPhase {
+  off,
+
+  /// The network only runs while FlClash does.
+  idle,
+  connecting,
+  needsLogin,
+  needsApproval,
+  connected,
+  failed,
+}
 
 enum RuleTarget {
   DIRECT('DIRECT'),
@@ -822,6 +854,8 @@ enum RestoreStrategy { compatible, override }
 
 enum TabAnimation { slide, fade }
 
+enum UpdateChannel { stable, pre }
+
 enum LiquidGlassMode { none, standard, ultra }
 
 enum Language { yaml, javaScript, json, ini, xml, text }
@@ -849,6 +883,9 @@ enum MitmList {
   headerRewrite('header-rewrite'),
   bodyRewrite('body-rewrite'),
   mapLocal('map-local'),
+  requestBodyMock('request-body-mock'),
+  clientSourceAddress('client-source-address'),
+  skipVerifyHostname('skip-server-cert-verify-hostname'),
   script('script');
 
   final String key;
@@ -860,8 +897,24 @@ enum MitmTrust { notGenerated, notInstalled, untrusted, ready }
 
 enum MitmInstallOutcome { installed, untilReboot, prompted, saved }
 
+/// [userStore]: only the user can take it out, in Android's settings.
+/// [needsRoot]: Android's system store holds it and su was unavailable.
+enum MitmRemoveOutcome { removed, userStore, needsRoot, failed }
+
 enum CoreStatus { connecting, connected, disconnected }
 
-enum RequestFeed { recent, live }
-
 enum UpdatingScope { core, local }
+
+/// Why the Android service gave up a start, by the code `ServiceStateMachine`
+/// sends with its stopped report.
+enum ServiceStartFailure {
+  vpnPermission('vpn_permission'),
+  service('service');
+
+  final String code;
+
+  const ServiceStartFailure(this.code);
+
+  static ServiceStartFailure? fromCode(Object? code) =>
+      values.where((it) => it.code == code).firstOrNull;
+}

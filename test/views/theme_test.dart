@@ -11,7 +11,9 @@ import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/font_family.dart';
 import 'package:fl_clash/views/theme.dart';
+import 'package:fl_clash/views/theme_page_scale.dart';
 import 'package:fl_clash/views/theme_preview.dart';
+import 'package:fl_clash/views/theme_text_scale.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,13 +84,15 @@ void main() {
           widget is Semantics && widget.properties.label == Color(color).hex,
     );
 
-    testWidgets('starts on blue among the system colors', (tester) async {
+    testWidgets('starts on the default color among the presets', (
+      tester,
+    ) async {
       container
           .read(themeSettingProvider.notifier)
           .update((_) => defaultThemeProps);
       await pumpThemeView(tester);
 
-      expect(readTheme().primaryColor, 0xFF007AFF);
+      expect(readTheme().primaryColor, defaultPrimaryColor);
       for (final color in defaultPrimaryColors) {
         expect(swatch(color), findsOneWidget);
       }
@@ -242,6 +246,32 @@ void main() {
       );
       expect(pad.left, 30);
       expect(pad.right, size.width - 30);
+    });
+
+    testWidgets('resets customized colors and style back to defaults', (
+      tester,
+    ) async {
+      container
+          .read(themeSettingProvider.notifier)
+          .update(
+            (state) => state.copyWith(
+              primaryColors: const [0xFF123456, 0xFF007AFF],
+              primaryColor: 0xFF123456,
+              colorStyle: ColorStyle.soft,
+            ),
+          );
+      await pumpThemeView(tester);
+
+      expect(find.byTooltip('Reset'), findsOneWidget);
+      await tester.tap(find.byTooltip('Reset'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+
+      expect(readTheme().primaryColors, defaultPrimaryColors);
+      expect(readTheme().primaryColor, defaultPrimaryColor);
+      expect(readTheme().colorStyle, ColorStyle.vivid);
+      expect(find.byTooltip('Reset'), findsNothing);
     });
   });
 
@@ -414,8 +444,8 @@ void main() {
       expect(readTheme().fontFamily, isNull);
     });
 
-    testWidgets('lists the fonts as the sheet opens and gives the names '
-        'their fonts once it has stopped', (tester) async {
+    testWidgets('opens the sheet immediately and reveals the font list with '
+        'their own fonts once it has stopped', (tester) async {
       var reads = 0;
       systemFontFamiliesReader = () async {
         reads++;
@@ -426,17 +456,17 @@ void main() {
       await tester.tap(find.text('Aa').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.pump(const Duration(milliseconds: 16));
       expect(reads, 1);
-      expect(fontsIllustration, findsNothing);
-      expect(inPage('Arrival Sans'), findsOneWidget);
       expect(
         isRouteMoving(tester.element(find.byType(FontFamilyView))),
         isTrue,
       );
-      expect(previewFamilyOf(tester, 'Arrival Sans'), isNot('Arrival Sans'));
+      expect(fontsIllustration, findsOneWidget);
+      expect(inPage('Arrival Sans'), findsNothing);
 
       await pumpSettled(tester);
+      expect(fontsIllustration, findsNothing);
+      expect(inPage('Arrival Sans'), findsOneWidget);
       expect(previewFamilyOf(tester, 'Arrival Sans'), 'Arrival Sans');
     });
 
@@ -492,10 +522,7 @@ void main() {
 
       await tester.tap(find.text('Aa').first);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(fontsIllustration, findsNothing);
-
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 50));
       expect(fontsIllustration, findsOneWidget);
       expect(inPage('Default'), findsNothing);
 
@@ -573,20 +600,19 @@ void main() {
     testWidgets('follows the system until custom is picked', (tester) async {
       await pumpThemeView(tester);
 
-      expect(readTheme().textScale.enable, isFalse);
-      expect(
-        tester.widget<Slider>(find.byType(Slider).first).onChanged,
-        isNull,
+      final textScaleItem = find.byType(ThemeTextScaleItem);
+      final textSlider = find.descendant(
+        of: textScaleItem,
+        matching: find.byType(Slider),
       );
+      expect(readTheme().textScale.enable, isFalse);
+      expect(tester.widget<Slider>(textSlider).onChanged, isNull);
 
       await tester.tap(find.text('Custom'));
       await tester.pumpAndSettle();
 
       expect(readTheme().textScale.enable, isTrue);
-      expect(
-        tester.widget<Slider>(find.byType(Slider).first).onChanged,
-        isNotNull,
-      );
+      expect(tester.widget<Slider>(textSlider).onChanged, isNotNull);
 
       await tester.tap(find.text('Follow system'));
       await tester.pumpAndSettle();
@@ -594,22 +620,61 @@ void main() {
       expect(readTheme().textScale.enable, isFalse);
     });
 
-    testWidgets('writes the scale only when the drag ends', (tester) async {
-      await pumpThemeView(tester);
-      await tester.tap(find.text('Custom'));
-      await tester.pumpAndSettle();
-      final before = readTheme().textScale.scale;
+    testWidgets(
+      'updates the percentage and preview live while dragging and commits on release',
+      (tester) async {
+        await pumpThemeView(tester);
+        await tester.tap(find.text('Custom'));
+        await tester.pumpAndSettle();
+        final before = readTheme().textScale.scale;
+        final textScaleItem = find.byType(ThemeTextScaleItem);
+        final previewQuery = find
+            .ancestor(
+              of: find.text('Aa').last,
+              matching: find.byType(MediaQuery),
+            )
+            .first;
 
-      final slider = find.byType(Slider).first;
-      final gesture = await tester.startGesture(tester.getCenter(slider));
-      await gesture.moveBy(const Offset(120, 0));
-      await tester.pump();
-      expect(readTheme().textScale.scale, before);
+        expect(
+          find.descendant(of: textScaleItem, matching: find.text('100%')),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
+              10,
+          closeTo(1.0, 1e-6),
+        );
 
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(readTheme().textScale.scale, isNot(before));
-    });
+        final slider = find.descendant(
+          of: textScaleItem,
+          matching: find.byType(Slider),
+        );
+        final gesture = await tester.startGesture(tester.getCenter(slider));
+        await gesture.moveBy(const Offset(120, 0));
+        await tester.pump();
+
+        final draftScale =
+            tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
+            10;
+        expect(readTheme().textScale.scale, before);
+        expect(draftScale, greaterThan(1.0));
+        expect(
+          find.descendant(of: textScaleItem, matching: find.text('100%')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: textScaleItem,
+            matching: find.text('${(draftScale * 100).round()}%'),
+          ),
+          findsOneWidget,
+        );
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(readTheme().textScale.scale, closeTo(draftScale, 1e-6));
+      },
+    );
 
     testWidgets('resets a custom scale to 100%', (tester) async {
       container
@@ -620,13 +685,55 @@ void main() {
 
       await pumpThemeView(tester);
 
-      expect(find.text('120%'), findsNWidgets(2));
+      final textScaleItem = find.byType(ThemeTextScaleItem);
+      expect(
+        find.descendant(of: textScaleItem, matching: find.text('120%')),
+        findsOneWidget,
+      );
 
-      await tester.tap(find.byTooltip('Reset').last);
+      await tester.tap(
+        find.descendant(
+          of: textScaleItem,
+          matching: find.byTooltip('Reset'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(readTheme().textScale.scale, 1);
-      expect(find.text('100%'), findsWidgets);
+      expect(
+        find.descendant(of: textScaleItem, matching: find.text('100%')),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('page scale', () {
+    testWidgets('updates and resets custom page scale', (tester) async {
+      container
+          .read(themeSettingProvider.notifier)
+          .update((state) => state.copyWith(pageScale: 0.85));
+
+      await pumpThemeView(tester);
+
+      final pageScaleItem = find.byType(ThemePageScaleItem);
+      expect(
+        find.descendant(of: pageScaleItem, matching: find.text('85%')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: pageScaleItem,
+          matching: find.byTooltip('Reset'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(readTheme().pageScale, defaultPageScale);
+      expect(
+        find.descendant(of: pageScaleItem, matching: find.text('100%')),
+        findsOneWidget,
+      );
     });
   });
 }

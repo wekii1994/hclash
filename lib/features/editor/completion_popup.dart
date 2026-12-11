@@ -177,8 +177,9 @@ class _EditorCompletionPopupState extends State<EditorCompletionPopup> {
         final rowWidth = math.max(0.0, width - _itemInset * 2);
         return Surface(
           elevation: 8,
-          color: SurfaceLevel.floatingOf(context.colorScheme)
-              .colorOf(context.colorScheme),
+          color: SurfaceLevel.floatingOf(
+            context.colorScheme,
+          ).colorOf(context.colorScheme),
           textStyle: widget.textStyle,
           clipBehavior: Clip.antiAlias,
           shape: _suggestionShape,

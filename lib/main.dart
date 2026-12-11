@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/pages/error.dart';
+import 'package:fl_clash/providers/app.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rust_api/rust_api.dart';
@@ -15,7 +18,7 @@ import 'common/common.dart';
 import 'common/preferences_store.dart';
 import 'common/window.dart';
 
-void main(List<String> args) {
+void main() {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
@@ -23,9 +26,6 @@ void main(List<String> args) {
         SharedPreferencesStorePlatform.instance = AtomicFilePreferencesStore(
           appPath.sharedPreferencesPath,
         );
-      }
-      if (Platform.isLinux) {
-        linkManager.seedInitialLink(args);
       }
       FlutterError.onError = (details) {
         Future.microtask(() {
@@ -42,21 +42,9 @@ void main(List<String> args) {
         await FlClashHttpOverrides.trustCoreRoots();
         HttpOverrides.global = FlClashHttpOverrides(container);
         request.attach(container.read);
-        runApp(
-          UncontrolledProviderScope(
-            container: container,
-            child: const Application(),
-          ),
-        );
+        runApp(buildAppRoot(container));
       } catch (e, s) {
-        runApp(
-          InitErrorApp(
-            error: e,
-            stack: s,
-            onClearData: clearAppData,
-            onExit: _exitAfterInitFailure,
-          ),
-        );
+        runApp(initFailureApp(e, s));
         unawaited(window?.showInitFailure(onExit: _exitAfterInitFailure));
       }
     },
@@ -65,6 +53,36 @@ void main(List<String> args) {
         FlutterErrorDetails(exception: error, stack: stack),
       );
     },
+  );
+}
+
+@visibleForTesting
+Widget buildAppRoot(ProviderContainer container) {
+  if (defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS) {
+    final dispatcher = WidgetsBinding.instance.platformDispatcher;
+    final view = dispatcher.implicitView ?? dispatcher.views.firstOrNull;
+    if (view != null &&
+        view.devicePixelRatio > 0 &&
+        !view.physicalSize.isEmpty) {
+      container.read(viewSizeProvider.notifier).value =
+          view.physicalSize / view.devicePixelRatio;
+    }
+  }
+  return UncontrolledProviderScope(
+    container: container,
+    child: const Application(),
+  );
+}
+
+@visibleForTesting
+Widget initFailureApp(Object error, StackTrace stack) {
+  commonPrint.log('Startup failed: $error\n$stack', logLevel: LogLevel.error);
+  return InitErrorApp(
+    error: error,
+    stack: stack,
+    onClearData: clearAppData,
+    onExit: _exitAfterInitFailure,
   );
 }
 

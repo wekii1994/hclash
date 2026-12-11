@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/app_ports.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -11,18 +13,23 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/config/general.dart';
+import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/navigation.dart';
 import 'package:fl_clash/views/tools.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/fake_desktop_window.dart';
 import '../helpers/glyph_finders.dart';
 import '../helpers/test_app.dart';
 import '../helpers/host_scaffold.dart';
+import '../helpers/test_profiles.dart';
 
 Finder _glyph(Glyph glyph) => find.byGlyph(glyph);
 
@@ -433,6 +440,7 @@ void main() {
   testWidgets(
     'profile trailing controls stay valid while a maximized window restores',
     (tester) async {
+      FakeDesktopWindow().install();
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -875,10 +883,17 @@ void main() {
     final page = find.text('page:tools');
     expect(page.hitTestable(), findsOneWidget);
     expect(
-      tester
-          .widget<Opacity>(
-            find.ancestor(of: page, matching: find.byType(Opacity)).first,
-          )
+      (tester
+                  .widget<SnapshotWidget>(
+                    find
+                        .ancestor(
+                          of: page,
+                          matching: find.byType(SnapshotWidget),
+                        )
+                        .first,
+                  )
+                  .painter
+              as FadeSnapshotPainter)
           .opacity,
       1,
     );
@@ -1066,11 +1081,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
 
-    double opacityOf(String text) => tester
-        .widget<Opacity>(
-          find.ancestor(of: find.text(text), matching: find.byType(Opacity)),
-        )
-        .opacity;
+    double opacityOf(String text) =>
+        (tester
+                    .widget<SnapshotWidget>(
+                      find
+                          .ancestor(
+                            of: find.text(text),
+                            matching: find.byType(SnapshotWidget),
+                          )
+                          .first,
+                    )
+                    .painter
+                as FadeSnapshotPainter)
+            .opacity;
     expect(tester.getTopLeft(find.text('page:dashboard')).dx, start);
     expect(tester.getTopLeft(find.text('page:tools')).dx, start);
     expect(opacityOf('page:dashboard'), inExclusiveRange(0, 1));
@@ -1078,12 +1101,143 @@ void main() {
       opacityOf('page:dashboard') + opacityOf('page:tools'),
       moreOrLessEquals(1),
     );
+    expect(
+      find.ancestor(
+        of: find
+            .ancestor(
+              of: find.text('page:dashboard'),
+              matching: find.byType(SnapshotWidget),
+            )
+            .first,
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
+
+    var opacityLayers = 0;
+    void walkLayers(Layer? layer) {
+      if (layer == null) return;
+      if (layer is OpacityLayer) opacityLayers++;
+      if (layer is ContainerLayer) {
+        for (
+          var child = layer.firstChild;
+          child != null;
+          child = child.nextSibling
+        ) {
+          walkLayers(child);
+        }
+      }
+    }
+
+    final pageBoundaries = find
+        .descendant(
+          of: find.byType(PageView),
+          matching: find.byType(RepaintBoundary),
+        )
+        .evaluate();
+    expect(pageBoundaries, isNotEmpty);
+    for (final boundary in pageBoundaries) {
+      walkLayers(boundary.renderObject!.debugLayer);
+    }
+    expect(opacityLayers, 0);
 
     await tester.pumpAndSettle();
     expect(container.read(currentPageLabelProvider), PageLabel.tools);
     expect(tester.getTopLeft(find.text('page:tools')).dx, start);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'FadeSnapshotPainter blends snapshots without OpacityLayer and falls back live',
+    (tester) async {
+      final controller = SnapshotController(allowSnapshotting: true);
+      final painter = FadeSnapshotPainter()..opacity = 0.5;
+      addTearDown(controller.dispose);
+      addTearDown(painter.dispose);
+
+      const boundaryKey = ValueKey('fade-snapshot-boundary');
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: RepaintBoundary(
+              key: boundaryKey,
+              child: ColoredBox(
+                color: const Color(0xFF000000),
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: SnapshotWidget(
+                    controller: controller,
+                    painter: painter,
+                    child: const ColoredBox(color: Color(0xFFFF0000)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      int countOpacityLayers() {
+        var count = 0;
+        void walk(Layer? layer) {
+          if (layer == null) return;
+          if (layer is OpacityLayer) count++;
+          if (layer is ContainerLayer) {
+            for (
+              var child = layer.firstChild;
+              child != null;
+              child = child.nextSibling
+            ) {
+              walk(child);
+            }
+          }
+        }
+
+        walk(tester.renderObject(find.byKey(boundaryKey)).debugLayer);
+        return count;
+      }
+
+      Future<int> centerRed() async {
+        final boundary =
+            tester.renderObject(find.byKey(boundaryKey))
+                as RenderRepaintBoundary;
+        return (await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final data = await image.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            );
+            final x = image.width ~/ 2;
+            final y = image.height ~/ 2;
+            return data!.getUint8((y * image.width + x) * 4);
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
+
+      expect(countOpacityLayers(), 0);
+      expect(await centerRed(), inInclusiveRange(124, 132));
+
+      painter.opacity = 0;
+      await tester.pump();
+      expect(countOpacityLayers(), 0);
+      expect(await centerRed(), 0);
+
+      controller.allowSnapshotting = false;
+      painter.opacity = 0.5;
+      await tester.pump();
+      expect(countOpacityLayers(), 1);
+      expect(await centerRed(), inInclusiveRange(124, 132));
+
+      painter.opacity = 1;
+      await tester.pump();
+      expect(countOpacityLayers(), 0);
+      expect(await centerRed(), 255);
+    },
+  );
 
   for (final animation in TabAnimation.values) {
     testWidgets('a ${animation.name} tab switch draws moving pages from '
@@ -1144,12 +1298,151 @@ void main() {
 
       container.read(currentPageLabelProvider.notifier).toPage(PageLabel.tools);
       await tester.pump();
+      expect(tester.getTopLeft(find.text('page:dashboard')).dx, 0);
+      expect(snapshots('page:dashboard'), isTrue);
+
       await tester.pump(const Duration(milliseconds: 60));
       expect(snapshots('page:dashboard'), isTrue);
       expect(snapshots('page:tools'), isTrue);
 
       await tester.pumpAndSettle();
       expect(snapshots('page:tools'), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('mobile pages scroll on controllers of their own, not the '
+      'route\'s primary one they would share', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(TestProfiles.new),
+        navigationItemsStateProvider.overrideWithValue(
+          NavigationItemsState(
+            value: [
+              NavigationItem(
+                glyph: AppGlyphs.dashboard,
+                label: PageLabel.dashboard,
+                builder: (_) =>
+                    const DashboardView(platform: SupportPlatform.Android),
+              ),
+              NavigationItem(
+                glyph: AppGlyphs.tools,
+                label: PageLabel.tools,
+                builder: (_) => const ToolsView(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    globalState.container = container;
+    container.read(viewSizeProvider.notifier).value = const Size(400, 800);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(includeNavigatorKey: false, child: HomePage()),
+      ),
+    );
+    await tester.pump();
+    container.read(currentPageLabelProvider.notifier).toPage(PageLabel.tools);
+    await tester.pumpAndSettle();
+
+    final primary = PrimaryScrollController.of(
+      tester.element(find.byType(ToolsView)),
+    );
+    expect(find.byType(DashboardView, skipOffstage: false), findsOneWidget);
+    expect(primary.hasClients, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  for (final animation in TabAnimation.values) {
+    testWidgets('tools opens at the top with fractional safe areas during a '
+        '${animation.name} tab switch and retains user scrolling', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(1184, 2560);
+      tester.view.devicePixelRatio = 3;
+      tester.view.padding = const FakeViewPadding(top: 85.2, bottom: 60);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+
+      final container = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          navigationItemsStateProvider.overrideWithValue(
+            NavigationItemsState(
+              value: navigation
+                  .getItems(openLogs: true, hasProxies: true)
+                  .map(
+                    (item) => item.label == PageLabel.tools
+                        ? item
+                        : item.copyWith(
+                            builder: (_) => const SizedBox.shrink(),
+                          ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      globalState.container = container;
+      container.read(viewSizeProvider.notifier).value = const Size(
+        1184 / 3,
+        2560 / 3,
+      );
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(tabAnimation: animation));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const TestApp(includeNavigatorKey: false, child: HomePage()),
+        ),
+      );
+      await tester.pump();
+
+      final scrollable = find.descendant(
+        of: find.byType(ToolsView),
+        matching: find.byType(Scrollable),
+      );
+      ScrollPosition position() =>
+          tester.state<ScrollableState>(scrollable).position;
+      await tester.tap(_glyph(AppGlyphs.tools));
+      await tester.pump();
+      for (var frame = 0; frame < 40; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (scrollable.evaluate().isNotEmpty) {
+          expect(position().pixels, 0, reason: 'frame $frame');
+        }
+      }
+      await tester.pumpAndSettle();
+      expect(scrollable, findsOneWidget);
+      expect(position().pixels, 0);
+      expect(position().maxScrollExtent, greaterThan(0));
+
+      await tester.drag(find.byType(PrismListView), const Offset(0, -80));
+      await tester.pumpAndSettle();
+      final savedOffset = position().pixels;
+      expect(savedOffset, greaterThan(0));
+      await tester.tap(_glyph(AppGlyphs.dashboard));
+      await tester.pumpAndSettle();
+      await tester.tap(_glyph(AppGlyphs.tools));
+      await tester.pumpAndSettle();
+
+      expect(position().pixels, savedOffset);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1275,6 +1568,81 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('a keyboard over a home page leaves the container around it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    var pageBuilds = 0;
+    final container = ProviderContainer(
+      overrides: [
+        navigationItemsStateProvider.overrideWithValue(
+          NavigationItemsState(
+            value: [
+              NavigationItem(
+                glyph: AppGlyphs.dashboard,
+                label: PageLabel.dashboard,
+                builder: (_) => Builder(
+                  builder: (context) {
+                    MediaQuery.viewInsetsOf(context);
+                    pageBuilds++;
+                    return EditableText(
+                      controller: controller,
+                      focusNode: focusNode,
+                      style: const TextStyle(),
+                      cursorColor: const Color(0xFF000000),
+                      backgroundCursorColor: const Color(0xFF000000),
+                    );
+                  },
+                ),
+              ),
+              NavigationItem(
+                glyph: AppGlyphs.tools,
+                label: PageLabel.tools,
+                builder: (_) => const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    globalState.container = container;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const _ThemeManagedTestApp(),
+      ),
+    );
+    await tester.pump();
+    focusNode.requestFocus();
+    await tester.pump();
+
+    var containerBuilds = 0;
+    pageBuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is AppSidebarContainer) {
+        containerBuilds++;
+      }
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (var frame = 1; frame <= 10; frame++) {
+      tester.view.viewInsets = FakeViewPadding(bottom: 90.0 * frame);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    debugOnRebuildDirtyWidget = null;
+
+    expect(
+      (container: containerBuilds, page: pageBuilds),
+      (container: 0, page: 10),
+    );
   });
 
   testWidgets('a page kept alive off screen stops asking for frames', (
@@ -1571,11 +1939,11 @@ class _ThemeManagedTestApp extends StatelessWidget {
     return PrismApp(
       navigatorKey: globalState.navigatorKey,
       localizationsDelegates: const [
-        AppLocalizations.delegate,
+        appLocalizationsDelegate,
         AppUiLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
       ],
-      supportedLocales: AppLocalizations.delegate.supportedLocales,
+      supportedLocales: AppLocalizations.supportedLocales,
       builder: (_, child) => ThemeManager(child: child!),
       home: const HomePage(),
     );

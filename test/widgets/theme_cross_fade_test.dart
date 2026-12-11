@@ -30,8 +30,9 @@ void main() {
             theme: ThemeData(scaffoldBackgroundColor: color),
             home: Builder(
               builder: (context) => ColoredBox(
-                color: Theme.of(context).scaffoldBackgroundColor
-                    .withValues(alpha: opacity),
+                color: Theme.of(
+                  context,
+                ).scaffoldBackgroundColor.withValues(alpha: opacity),
               ),
             ),
           ),

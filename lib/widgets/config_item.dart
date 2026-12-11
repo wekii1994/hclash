@@ -13,10 +13,8 @@ typedef ConfigLabel = String Function(AppLocalizations appLocalizations);
 
 typedef ConfigWriter<T> = void Function(WidgetRef ref, T value);
 
-typedef ConfigValidator = String? Function(
-  String? value,
-  AppLocalizations appLocalizations,
-);
+typedef ConfigValidator =
+    String? Function(String? value, AppLocalizations appLocalizations);
 
 String? validateCidr(String? value, AppLocalizations appLocalizations) {
   return isCidr(value ?? '') ? null : appLocalizations.invalidCidrContent;
@@ -89,6 +87,7 @@ abstract class _ConfigItem<T> extends ConsumerWidget {
     required this.onChanged,
     this.subtitle,
     this.leading,
+    this.minHeight,
   });
 
   final ProviderListenable<T> selector;
@@ -96,6 +95,7 @@ abstract class _ConfigItem<T> extends ConsumerWidget {
   final ConfigLabel? subtitle;
   final ConfigWriter<T> onChanged;
   final Widget? leading;
+  final double? minHeight;
 
   Widget buildItem(
     BuildContext context,
@@ -122,8 +122,13 @@ class ConfigToggleItem extends _ConfigItem<bool> {
     required super.selector,
     required super.title,
     required super.onChanged,
+    super.subtitle,
     super.leading,
+    super.minHeight,
+    this.enabled = true,
   });
+
+  final bool enabled;
 
   @override
   Widget buildItem(
@@ -134,9 +139,11 @@ class ConfigToggleItem extends _ConfigItem<bool> {
   ) {
     return ListItem.toggle(
       leading: leading,
+      minTileHeight: minHeight,
       title: Text(title(appLocalizations)),
+      subtitle: buildSubtitle(appLocalizations),
       value: value,
-      onChanged: (value) => onChanged(ref, value),
+      onChanged: enabled ? (value) => onChanged(ref, value) : null,
     );
   }
 }
@@ -149,12 +156,17 @@ class ConfigOptionsItem<T> extends _ConfigItem<T> {
     required super.onChanged,
     required this.options,
     required this.textBuilder,
+    this.available,
     super.subtitle,
     super.leading,
+    super.minHeight,
   });
 
   final List<T> options;
   final String Function(T value) textBuilder;
+
+  /// Hides the options it rejects, except the one in use.
+  final ProviderListenable<bool Function(T option)>? available;
 
   @override
   Widget buildItem(
@@ -163,11 +175,19 @@ class ConfigOptionsItem<T> extends _ConfigItem<T> {
     AppLocalizations appLocalizations,
     T value,
   ) {
+    final available = this.available;
+    final isAvailable = available == null ? null : ref.watch(available);
     return ListItem<T>.options(
       leading: leading,
+      minTileHeight: minHeight,
       title: Text(title(appLocalizations)),
       subtitle: buildSubtitle(appLocalizations),
-      options: options,
+      options: isAvailable == null
+          ? options
+          : [
+              for (final option in options)
+                if (option == value || isAvailable(option)) option,
+            ],
       value: value,
       textBuilder: textBuilder,
       onChanged: (value) => onChanged(ref, value),
@@ -186,6 +206,7 @@ class ConfigTextItem extends _ConfigItem<String> {
     this.validator,
     this.normalize,
     this.allowEmpty = false,
+    this.emptyText,
     super.leading,
   });
 
@@ -194,6 +215,7 @@ class ConfigTextItem extends _ConfigItem<String> {
   final ConfigValidator? validator;
   final String Function(String value)? normalize;
   final bool allowEmpty;
+  final String? emptyText;
 
   String? _normalize(String? value) {
     if (value == null) {
@@ -211,12 +233,14 @@ class ConfigTextItem extends _ConfigItem<String> {
   ) {
     final label = title(appLocalizations);
     final validator = this.validator;
+    final shown = value.isEmpty ? emptyText : value;
     return ListItem.input(
       leading: leading,
       title: Text(label),
-      subtitle: value.isEmpty ? null : Text(value),
+      subtitle: shown == null ? null : Text(shown),
       dialogTitle: label,
       value: value,
+      hintText: emptyText,
       maxLength: maxLength,
       keyboardType: keyboardType,
       validator: (text) {

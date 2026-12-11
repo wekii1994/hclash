@@ -10,6 +10,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.system.OsConstants
 import androidx.core.content.getSystemService
 import com.follow.clash.common.GlobalState
 import com.follow.clash.core.Core
@@ -17,22 +18,44 @@ import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
-
-private data class CapabilitySnapshot(
-    val basePriority: Int = 100,
-    val hasInternet: Boolean = false,
-    val isValidated: Boolean = false,
-)
+import java.util.concurrent.CopyOnWriteArraySet
 
 private data class NetworkInfo(
     @Volatile var losingUntilMillis: Long = 0,
     @Volatile var dnsList: List<InetAddress> = emptyList(),
-    @Volatile var capabilitySnapshot: CapabilitySnapshot? = null,
+    @Volatile var addresses: Set<String> = emptySet(),
 ) {
     val priorityPenalty: Int
         get() = if (losingUntilMillis > System.currentTimeMillis()) 10 else 0
 }
 
+data class PhysicalNetwork(val network: Network, val addresses: Set<String>)
+
+data class AssignedAddress(val address: InetAddress, val prefix: Int, val temporary: Boolean)
+
+fun dialableAddresses(linkProperties: LinkProperties): Set<String> = dialableAddresses(
+    linkProperties.linkAddresses.map {
+        val temporary = it.flags and OsConstants.IFA_F_TEMPORARY != 0
+        AssignedAddress(it.address, it.prefixLength, temporary)
+    },
+)
+
+// A temporary privacy address rotates inside a prefix that stays, so only that
+// kind of IPv6 address counts by its prefix.
+fun dialableAddresses(addresses: List<AssignedAddress>): Set<String> = addresses
+    .filterNot { it.address.isLoopbackAddress || it.address.isLinkLocalAddress }
+    .mapTo(mutableSetOf()) { (address, prefix, temporary) ->
+        val bytes = address.address
+        if (temporary && address is Inet6Address) {
+            for (bit in prefix until bytes.size * 8) {
+                bytes[bit / 8] = (bytes[bit / 8].toInt() and (0x80 shr bit % 8).inv()).toByte()
+            }
+        }
+        "${InetAddress.getByAddress(bytes).hostAddress}/$prefix"
+    }
+
+// Outlives every service run: the Core also tests delays and updates providers
+// while stopped, and a `system` nameserver has no upstream until DNS arrives here.
 object NetworkObserver {
 
     private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
@@ -42,14 +65,18 @@ object NetworkObserver {
     private val handler by lazy {
         Handler(HandlerThread("NetworkObserve").apply { start() }.looper)
     }
-
-    @Volatile
     private var currentDnsList = listOf<String>()
-
-    private val networkTransitions = NetworkTransitionTracker<Network>()
+    private var currentNetwork: Network? = null
+    private var started = false
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
     @Volatile
-    private var started = false
+    var physical: PhysicalNetwork? = null
+        private set
+
+    fun addListener(listener: () -> Unit) = listeners.add(listener)
+
+    fun removeListener(listener: () -> Unit) = listeners.remove(listener)
 
     private val request = NetworkRequest.Builder().apply {
         addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -62,9 +89,7 @@ object NetworkObserver {
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            networkInfos[network] = NetworkInfo(
-                capabilitySnapshot = connectivity?.getNetworkCapabilities(network)?.toSnapshot(),
-            )
+            networkInfos[network] = NetworkInfo()
             scheduleUpdateDns()
         }
 
@@ -87,30 +112,18 @@ object NetworkObserver {
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            val info = networkInfos[network] ?: return
-            val nextDns = linkProperties.dnsServers
-            if (info.dnsList != nextDns) {
-                info.dnsList = nextDns
-                scheduleUpdateDns()
+            networkInfos[network]?.apply {
+                dnsList = linkProperties.dnsServers
+                addresses = dialableAddresses(linkProperties)
             }
-        }
-
-        override fun onCapabilitiesChanged(
-            network: Network,
-            networkCapabilities: NetworkCapabilities,
-        ) {
-            val info = networkInfos[network] ?: return
-            val nextSnapshot = networkCapabilities.toSnapshot()
-            // 仅当传输类型或联网校验状态发生实质改变时才调度，忽略信号强度 RSSI 波动
-            if (info.capabilitySnapshot != nextSnapshot) {
-                info.capabilitySnapshot = nextSnapshot
-                scheduleUpdateDns()
-            }
+            scheduleUpdateDns()
         }
     }
 
     private val updateDnsTask = Runnable(::updateDns)
 
+    // A switch arrives as a burst, and a network that just came up has no DNS
+    // until its link properties follow; the Core flushes its cache per list.
     private fun scheduleUpdateDns() {
         handler.removeCallbacks(updateDnsTask)
         handler.postDelayed(updateDnsTask, DNS_UPDATE_DELAY_MILLIS)
@@ -118,48 +131,29 @@ object NetworkObserver {
 
     @Synchronized
     fun start() {
-        if (started) {
-            handler.post(::updateDns)
-            return
-        }
+        if (started) return
         runCatching { requireNotNull(connectivity).registerNetworkCallback(request, callback) }
             .onSuccess { started = true }
             .onFailure { error -> GlobalState.log("Unable to observe networks: $error") }
     }
 
-    @Synchronized
-    fun reset() {
-        // 仅移除待执行的延时任务，保留已注册网络的拓扑与 DNS 缓存
-        handler.removeCallbacks(updateDnsTask)
-    }
-
-    private fun NetworkCapabilities.toSnapshot(): CapabilitySnapshot {
-        val base = when {
-            hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 90
-            hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
-            hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 1
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                hasTransport(TRANSPORT_USB) -> 2
-            hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> 3
-            hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 4
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
-                hasTransport(TRANSPORT_SATELLITE) -> 5
-            else -> 20
-        }
-        return CapabilitySnapshot(
-            basePriority = base,
-            hasInternet = hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-            isValidated = hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-        )
-    }
-
     private fun networkPriority(entry: Map.Entry<Network, NetworkInfo>): Int {
-        val snapshot = entry.value.capabilitySnapshot
-            ?: connectivity?.getNetworkCapabilities(entry.key)?.toSnapshot()
-            ?: return 1000
-        val internetPenalty = if (snapshot.hasInternet) 0 else 500
-        val validatedPenalty = if (snapshot.isValidated) 0 else 50
-        return snapshot.basePriority + internetPenalty + validatedPenalty + entry.value.priorityPenalty
+        val capabilities = connectivity?.getNetworkCapabilities(entry.key)
+        return when {
+            capabilities == null -> 100
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 90
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 1
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                capabilities.hasTransport(TRANSPORT_USB) -> 2
+
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> 3
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 4
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                capabilities.hasTransport(TRANSPORT_SATELLITE) -> 5
+
+            else -> 20
+        } + entry.value.priorityPenalty
     }
 
     @Synchronized
@@ -173,12 +167,20 @@ object NetworkObserver {
             .distinct()
         if (dnsList != currentDnsList) {
             currentDnsList = dnsList
-            Core.updateDNS(dnsList.joinToString(","))
+            Core.updateDns(dnsList)
         }
-        val network = preferred?.key
-        if (networkTransitions.update(network)) {
+        val next = preferred?.let { PhysicalNetwork(it.key, it.value.addresses) }
+        if (next != physical) {
+            physical = next
+            listeners.forEach { it() }
+        }
+        val network = preferred?.key ?: return
+        // Sockets protected onto the network we left stay bound to it; closing
+        // them makes apps reconnect now instead of after a TCP timeout.
+        if (currentNetwork != null && currentNetwork != network) {
             Core.resetNetwork()
         }
+        currentNetwork = network
     }
 }
 

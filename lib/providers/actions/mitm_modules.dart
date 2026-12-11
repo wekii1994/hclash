@@ -1,39 +1,16 @@
 part of '../action.dart';
 
-MitmModuleContent _parseMitmModule((String, Map<String, String>) source) =>
-    parseMitmModule(source.$1, values: source.$2);
-
-bool _bringsNewScripts(
-  ({
-    String before,
-    Map<String, String> resourcesBefore,
-    String after,
-    Map<String, String> resourcesAfter,
-    Map<String, String> values,
-  })
-  source,
-) {
-  return mitmScriptScope(
-        source.after,
-        values: source.values,
-        resources: source.resourcesAfter,
-      )
-      .difference(
-        mitmScriptScope(
-          source.before,
-          values: source.values,
-          resources: source.resourcesBefore,
-        ),
-      )
-      .isNotEmpty;
-}
-
 @Riverpod(keepAlive: true)
 class MitmModulesAction extends _$MitmModulesAction {
   var _autoUpdating = false;
 
   /// Files written before a row or a line names them, which [clean] keeps.
   final _held = <String>[];
+  final _refreshes = <int, Object>{};
+
+  /// Deletions run one at a time: two at once can both find a file still there
+  /// and the later delete fails.
+  Future<void> _deleting = Future.value();
 
   @override
   void build() {}
@@ -84,20 +61,37 @@ class MitmModulesAction extends _$MitmModulesAction {
     return _save(module, text, edited: true);
   }
 
-  Future<MitmModule> updateModule(MitmModule module) async {
+  Future<MitmModule> updateModule(MitmModule module) =>
+      _refresh(module, module.url);
+
+  /// The module keeps its old URL when the new one fails to download.
+  Future<MitmModule> changeUrl(MitmModule module, String url) =>
+      _refresh(module, url);
+
+  Future<MitmModule> _refresh(MitmModule module, String? url) async {
     final updatingKeys = ref.read(updatingKeysProvider.notifier);
     final operation = updatingKeys.start(module.updatingKey);
+    final token = _refreshes[module.id] = Object();
+    bool superseded() => _refreshes[module.id] != token;
     try {
-      final url = module.url;
       if (url == null) {
         return await _save(
           module,
           await File(await _pathOf(module)).readAsString(),
+          superseded: superseded,
         );
       }
       final response = await request.getTextResponseForUrl(url);
-      return await _save(module, response.data ?? '');
+      return await _save(
+        module,
+        response.data ?? '',
+        url: url,
+        superseded: superseded,
+      );
     } finally {
+      if (!superseded()) {
+        _refreshes.remove(module.id);
+      }
       updatingKeys.stop(module.updatingKey, operation);
     }
   }
@@ -106,54 +100,68 @@ class MitmModulesAction extends _$MitmModulesAction {
     ref.read(mitmModulesProvider.notifier).put(module, first: first);
   }
 
-  /// Downloads the resources of the lines the new values bring in, which the
-  /// last save did not see. Returns the module if the values turned it off by
-  /// declaring more scripts than the user accepted.
+  Future<void> recordConsent(
+    int id, {
+    required bool asksConsent,
+    bool? agreed,
+  }) async {
+    final current = await _current(id);
+    if (!ref.mounted || current == null) {
+      return;
+    }
+    putModule(
+      current.copyWith(
+        asksConsent: asksConsent,
+        enabled: agreed ?? true,
+        accepted: agreed ?? current.accepted,
+      ),
+    );
+  }
+
+  /// Turning a module off counts as declining it until it is turned on.
+  Future<void> turnOff(int id) async {
+    final current = await _current(id);
+    if (ref.mounted && current != null) {
+      putModule(
+        current.copyWith(enabled: false, accepted: current.accepted ?? false),
+      );
+    }
+  }
+
+  /// A restored row may have been judged against another device's files.
+  Future<void> recheckConsent() async {
+    for (final module in await database.mitmModulesDao.query().get()) {
+      MitmModule checked;
+      try {
+        checked = _withContent(module, await _read(module, module.arguments));
+      } catch (_) {
+        checked = module.copyWith(asksConsent: true);
+      }
+      if (!ref.mounted) {
+        return;
+      }
+      if (checked != module) {
+        putModule(checked);
+      }
+    }
+  }
+
+  /// Null once the module is gone; a module file that cannot be read throws.
   Future<MitmModule?> setArguments(
     MitmModule module,
     Map<String, String> arguments,
   ) async {
-    putModule(module.copyWith(arguments: arguments));
-    final held = <String>[];
-    MitmModule? turnedOff;
-    try {
-      final text = await File(await _pathOf(module)).readAsString();
-      final content = await compute(_parseMitmModule, (text, arguments));
-      if (ref.mounted &&
-          module.enabled &&
-          content.declaredScripts > module.scripts) {
-        turnedOff = (await _current(
-          module.id,
-        ))?.copyWith(enabled: false, scripts: content.declaredScripts);
-        if (turnedOff != null && ref.mounted) {
-          putModule(turnedOff);
-        }
-      }
-      final missing = content.resourceUrls.difference({
-        ...module.resources.keys,
-      });
-      if (missing.isEmpty || !ref.mounted) {
-        return turnedOff;
-      }
-      final fetched = await _download(missing, previous: const {}, held: held);
-      final current = await _current(module.id);
-      if (fetched.isNotEmpty && current != null && ref.mounted) {
-        final saved = current.copyWith(
-          resources: {...current.resources, ...fetched},
-        );
-        putModule(saved);
-        turnedOff = turnedOff == null ? null : saved;
-      }
-      return turnedOff;
-    } on FileSystemException catch (e) {
-      commonPrint.log(
-        'MITM module ${module.name}: ${compactError(e)}',
-        logLevel: LogLevel.warning,
-      );
-      return turnedOff;
-    } finally {
-      held.forEach(_held.remove);
+    final content = await _read(module, arguments);
+    final current = await _current(module.id);
+    if (!ref.mounted || current == null) {
+      return current;
     }
+    final changed = _withContent(
+      current.copyWith(arguments: arguments),
+      content,
+    );
+    putModule(changed);
+    return changed;
   }
 
   Future<void> attach(
@@ -173,9 +181,23 @@ class MitmModulesAction extends _$MitmModulesAction {
         putModule(
           current.copyWith(resources: {...current.resources, fileName: name}),
         );
+        final replaced = mitmAttachments(current)[fileName];
+        if (replaced != null && replaced != name) {
+          await _oneDeletionAtATime(() => _dropAttachments([replaced]));
+        }
       }
     } finally {
       _held.remove(name);
+    }
+  }
+
+  Future<void> fetchResources(MitmModule module) async {
+    await ref
+        .read(coreHandlerProvider)
+        .api
+        .fetchMitmModule(name: '${module.id}');
+    if (ref.mounted) {
+      ref.invalidate(mitmModuleStatusProvider);
     }
   }
 
@@ -192,47 +214,71 @@ class MitmModulesAction extends _$MitmModulesAction {
         },
       ),
     );
-    await clean();
+    final stored = mitmAttachments(current)[fileName];
+    if (stored != null) {
+      await _oneDeletionAtATime(() => _dropAttachments([stored]));
+    }
   }
 
   Future<void> deleteModule(MitmModule module) async {
     ref.read(mitmModulesProvider.notifier).del(module.id);
-    await File(await _pathOf(module)).safeDelete();
-    await clean();
+    final path = await _pathOf(module);
+    await _oneDeletionAtATime(() async {
+      await File(path).safeDelete();
+      await _dropAttachments(mitmAttachments(module).values);
+    });
   }
+
+  Future<void> _dropAttachments(Iterable<String> names) async {
+    final directory = await appPath.mitmResourcesDirPath;
+    final modules = [
+      ...await database.mitmModulesDao.query().get(),
+      ...?ref.read(mitmModulesProvider).value,
+    ];
+    for (final name in names) {
+      if (!_held.contains(name) &&
+          !modules.any(
+            (module) => mitmAttachments(module).containsValue(name),
+          )) {
+        await File(join(directory, name)).safeDelete();
+      }
+    }
+  }
+
+  Future<void> _oneDeletionAtATime(Future<void> Function() delete) =>
+      _deleting = _deleting.then((_) {}, onError: (_) {}).then((_) => delete());
 
   Future<String> _pathOf(MitmModule module) async {
     return join(await appPath.mitmModulesDirPath, module.fileName);
   }
 
+  Future<MitmModuleDetails> _read(
+    MitmModule module,
+    Map<String, String> arguments,
+  ) => readMitmModule(ref, module, arguments: arguments);
+
   Future<MitmModule?> _current(int id) async => (await ref.read(
     mitmModulesProvider.future,
   )).where((item) => item.id == id).firstOrNull;
 
-  /// A module [added] with scripts starts off until the user accepts them, and
-  /// one an update brings new or changed scripts to turns off until they accept
-  /// again; with no earlier text, as after a restore, only the count can tell.
-  /// What the user changed while it downloaded stays.
   Future<MitmModule> _save(
     MitmModule module,
     String text, {
     bool added = false,
     bool first = false,
     bool edited = false,
+    String? url,
+    bool Function()? superseded,
   }) async {
-    final content = await compute(_parseMitmModule, (text, module.arguments));
+    final content = await readMitmModule(ref, module, text: text);
+    if (superseded?.call() ?? false) {
+      return await _current(module.id) ?? module;
+    }
     if (content.isEmpty && !edited) {
       throw MessageException(currentAppLocalizations.mitmModuleInvalid);
     }
-    final held = [module.fileName];
-    _held.addAll(held);
+    _held.add(module.fileName);
     try {
-      final previous = added || edited ? null : await _readText(module);
-      final resources = await _download(
-        content.resourceUrls,
-        previous: module.resources,
-        held: held,
-      );
       await File(await _pathOf(module)).writeAsStringAtomically(text);
       if (!ref.mounted) {
         return module;
@@ -241,41 +287,42 @@ class MitmModulesAction extends _$MitmModulesAction {
       if (current == null || !ref.mounted) {
         return module;
       }
-      final merged = {...mitmAttachments(current), ...resources};
-      final bringsNew =
-          previous != null &&
-          current.enabled &&
-          await compute(_bringsNewScripts, (
-            before: previous,
-            resourcesBefore: current.resources,
-            after: text,
-            resourcesAfter: merged,
-            values: current.arguments,
-          ));
-      if (!ref.mounted) {
-        return module;
-      }
-      final saved = current.copyWith(
-        name: content.name ?? current.name,
-        description: content.description ?? '',
-        system: content.system,
-        enabled: added
-            ? content.declaredScripts == 0
-            : current.enabled &&
-                  !bringsNew &&
-                  content.declaredScripts <= current.scripts,
-        scripts: content.declaredScripts,
-        resources: merged,
-        lastUpdateTime: DateTime.now(),
-      );
+      // Consent covers what the old URL served; a module that is off asks
+      // again when it is turned on anyway.
+      final moved = url != null && url != current.url && current.enabled;
+      final saved =
+          _withContent(
+            moved ? current.copyWith(accepted: null) : current,
+            content,
+          ).copyWith(
+            url: url ?? current.url,
+            name: content.read.meta.name ?? current.name,
+            description: content.read.meta.desc ?? '',
+            system: content.read.meta.system,
+            resources: mitmAttachments(current),
+            lastUpdateTime: DateTime.now(),
+          );
       putModule(saved, first: first);
       return saved;
     } finally {
-      held.forEach(_held.remove);
+      _held.remove(module.fileName);
       if (ref.mounted) {
         unawaited(_cleanAfterSave());
       }
     }
+  }
+
+  MitmModule _withContent(MitmModule current, MitmModuleDetails content) {
+    final next = current.copyWith(
+      scripts: content.read.declaredScripts.length,
+      asksConsent: content.read.asksConsent,
+    );
+    if (!current.enabled ||
+        current.accepted == true ||
+        !next.asksBeforeTurningOn) {
+      return next;
+    }
+    return next.copyWith(enabled: false, accepted: null);
   }
 
   Future<void> _cleanAfterSave() async {
@@ -291,50 +338,6 @@ class MitmModulesAction extends _$MitmModulesAction {
     }
   }
 
-  Future<String?> _readText(MitmModule module) async {
-    try {
-      return await File(await _pathOf(module)).readAsString();
-    } on FileSystemException {
-      return null;
-    }
-  }
-
-  /// A resource that fails to download keeps the copy an earlier update left.
-  Future<Map<String, String>> _download(
-    Set<String> urls, {
-    required Map<String, String> previous,
-    required List<String> held,
-  }) async {
-    final directory = await appPath.mitmResourcesDirPath;
-    final names = await Future.wait([
-      for (final url in urls)
-        () async {
-          try {
-            final bytes = (await request.getFileResponseForUrl(url)).data;
-            if (bytes == null || bytes.length > maxMitmResourceSize) {
-              throw const FileSystemException('too large');
-            }
-            final name = await _storeResource(url, bytes);
-            held.add(name);
-            return name;
-          } catch (e) {
-            commonPrint.log(
-              'MITM resource $url: ${compactError(e)}',
-              logLevel: LogLevel.warning,
-            );
-            final name = previous[url];
-            if (name == null) {
-              return null;
-            }
-            held.add(name);
-            _held.add(name);
-            return await File(join(directory, name)).exists() ? name : null;
-          }
-        }(),
-    ]);
-    return {for (final (index, url) in urls.indexed) url: ?names[index]};
-  }
-
   Future<String> _storeResource(String source, List<int> bytes) async {
     final name = mitmResourceName(source, bytes);
     _held.add(name);
@@ -345,63 +348,42 @@ class MitmModulesAction extends _$MitmModulesAction {
     return name;
   }
 
-  /// Removes every file no module names, judged file by file so that what a
+  /// Removes every module file no module names, judged file by file so that what a
   /// save writes or names while it runs stays.
-  Future<void> clean() async {
+  Future<void> clean() => _oneDeletionAtATime(_sweep);
+
+  Future<void> _sweep() async {
+    final directory = Directory(await appPath.mitmModulesDirPath);
+    if (!await directory.exists()) {
+      return;
+    }
     final stored = await database.mitmModulesDao.query().get();
-    Future<void> sweep(
-      String path,
-      Iterable<String> Function(MitmModule module) namesOf,
-    ) async {
-      final directory = Directory(path);
-      if (!await directory.exists()) {
-        return;
+    await for (final entity in directory.list()) {
+      if (entity is! File || !ref.mounted) {
+        continue;
       }
-      await for (final entity in directory.list()) {
-        if (entity is! File || !ref.mounted) {
-          continue;
-        }
-        // writeAsStringAtomically writes a held file through `<name>.<pid>.tmp`.
-        final name = basename(
-          entity.path,
-        ).replaceFirst(RegExp(r'\.\d+\.tmp$'), '');
-        final modules = [...stored, ...?ref.read(mitmModulesProvider).value];
-        if (!_held.contains(name) &&
-            !modules.any((module) => namesOf(module).contains(name))) {
-          await entity.safeDelete();
-        }
+      // writeAsStringAtomically writes a held file through `<name>.<pid>.tmp`.
+      final name = basename(
+        entity.path,
+      ).replaceFirst(RegExp(r'\.\d+\.tmp$'), '');
+      final modules = [...stored, ...?ref.read(mitmModulesProvider).value];
+      if (!_held.contains(name) &&
+          !modules.any((module) => module.fileName == name)) {
+        await entity.safeDelete();
       }
     }
-
-    await sweep(
-      await appPath.mitmModulesDirPath,
-      (module) => [module.fileName],
-    );
-    await sweep(
-      await appPath.mitmResourcesDirPath,
-      (module) => module.resources.values,
-    );
   }
 
-  /// Remote modules follow the resources' two settings. What a restore leaves
-  /// out, the content of remote modules and every downloaded resource, comes
-  /// back even with auto update off.
   Future<void> autoUpdate() async {
     final setting = ref.read(patchClashConfigProvider);
-    if (!mitmFeature || _autoUpdating || !ref.mounted || !setting.mitm.enable) {
+    if (_autoUpdating || !ref.mounted || !setting.mitm.enable) {
       return;
     }
     _autoUpdating = true;
     try {
       final interval = Duration(hours: setting.geoUpdateInterval);
-      final resourcesDir = await appPath.mitmResourcesDirPath;
       for (final module in await database.mitmModulesDao.query().get()) {
-        final missing =
-            !await File(await _pathOf(module)).exists() ||
-            !(await Future.wait([
-              for (final name in module.resources.values)
-                File(join(resourcesDir, name)).exists(),
-            ])).every((exists) => exists);
+        final missing = !await File(await _pathOf(module)).exists();
         final due =
             setting.geoAutoUpdate &&
             module.isRemote &&
@@ -412,16 +394,13 @@ class MitmModulesAction extends _$MitmModulesAction {
         if (!ref.mounted) {
           return;
         }
-        if (!module.isRemote && !await File(await _pathOf(module)).exists()) {
+        if (!module.isRemote && missing) {
           continue;
         }
         try {
           final updated = await updateModule(module);
-          if (module.enabled && !updated.enabled) {
-            dialogs.showBanner(
-              currentAppLocalizations.mitmModuleScriptsChanged(updated.name),
-              level: BannerLevel.warning,
-            );
+          if (due && updated.enabled) {
+            await fetchResources(updated);
           }
         } catch (e) {
           commonPrint.log(

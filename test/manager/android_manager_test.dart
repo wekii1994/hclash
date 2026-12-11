@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/manager/android_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
@@ -19,11 +21,19 @@ import '../helpers/test_profiles.dart';
 
 class _RecordingSetupAction extends SetupAction {
   static final requests = <bool>[];
+  static final adopts = <int>[];
+  static var adopting = true;
 
   @override
   Future<bool> setRunning(bool running, {bool initialize = false}) async {
     requests.add(running);
     return true;
+  }
+
+  @override
+  Future<bool> adoptServiceStop(int revision) async {
+    adopts.add(revision);
+    return adopting;
   }
 }
 
@@ -37,6 +47,8 @@ void main() {
     await mockPreferences();
     store = await SharedPreferences.getInstance();
     _RecordingSetupAction.requests.clear();
+    _RecordingSetupAction.adopts.clear();
+    _RecordingSetupAction.adopting = true;
     container = ProviderContainer(
       overrides: [
         profilesProvider.overrideWith(TestProfiles.new),
@@ -75,19 +87,64 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a stop the service reports turns the running state off', (
+  testWidgets('a stop the service reports is adopted without a command', (
     tester,
   ) async {
     await pumpAndroidManager(tester);
     final listener =
         tester.state(find.byType(AndroidManager)) as ServiceListener;
 
-    listener.onServiceStopped();
+    listener.onServiceStopped(7);
     await tester.pump();
 
-    expect(_RecordingSetupAction.requests, [false]);
+    expect(_RecordingSetupAction.adopts, [7]);
+    expect(_RecordingSetupAction.requests, isEmpty);
 
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a start the service gave up says why it turned off', (
+    tester,
+  ) async {
+    loadAppLocalizations(const Locale('en'));
+    await pumpAndroidManager(tester);
+    final listener =
+        tester.state(find.byType(AndroidManager)) as ServiceListener;
+
+    listener.onServiceStopped(7, ServiceStartFailure.vpnPermission);
+    await tester.pump();
+    await tester.pump();
+
+    expect(_RecordingSetupAction.adopts, [7]);
+    expect(
+      find.text(currentAppLocalizations.vpnPermissionNotGranted),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a failure for a start Flutter has since replaced stays quiet', (
+    tester,
+  ) async {
+    loadAppLocalizations(const Locale('en'));
+    _RecordingSetupAction.adopting = false;
+    await pumpAndroidManager(tester);
+    final listener =
+        tester.state(find.byType(AndroidManager)) as ServiceListener;
+
+    listener.onServiceStopped(7, ServiceStartFailure.vpnPermission);
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.text(currentAppLocalizations.vpnPermissionNotGranted),
+      findsNothing,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('persists shared state after the debounce window', (

@@ -32,9 +32,14 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   }
 
   Future<void> _handleAddOrUpdate([Rule? rule]) async {
+    final exits = customExitsOf(ref.read(globalRulesProvider).value ?? []);
     final res = await showFormSheet<Rule>(
       context: context,
-      builder: (_) => RuleForm(rule: rule),
+      builder: (_) => RuleForm(
+        rule: rule,
+        exits: exits,
+        meshOutbounds: ref.read(meshOutboundsProvider),
+      ),
     );
     if (res == null || !mounted) {
       return;
@@ -43,8 +48,8 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   }
 
   void _handleQuickActions() {
-    showSheet<void>(
-      context: context,
+    showNestedSheet<void>(
+      context,
       builder: (_) => RulePresetSheet(
         onAdd: (rules) => ref.read(globalRulesProvider.notifier).putAll(rules),
       ),
@@ -60,9 +65,9 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   }
 
   void _handleSelectAll() {
-    final ids = _visibleRules(ref.read(globalRulesProvider).value ?? [])
-        .map((item) => item.id)
-        .toSet();
+    final ids = _visibleRules(
+      ref.read(globalRulesProvider).value ?? [],
+    ).map((item) => item.id).toSet();
     ref.read(itemsProvider(_key).notifier).update((selected) {
       return selected.containsAll(ids) ? {} : ids;
     });
@@ -82,10 +87,9 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
       return;
     }
     final selectedRules = ref.read(itemsProvider(_key));
-    final deletedIds = _visibleRules(ref.read(globalRulesProvider).value ?? [])
-        .map((item) => item.id)
-        .where(selectedRules.contains)
-        .toSet();
+    final deletedIds = _visibleRules(
+      ref.read(globalRulesProvider).value ?? [],
+    ).map((item) => item.id).where(selectedRules.contains).toSet();
     ref.read(globalRulesProvider.notifier).delAll(deletedIds);
     ref.read(itemsProvider(_key).notifier).value = selectedRules.difference(
       deletedIds,
@@ -194,7 +198,6 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
       key: ObjectKey(rule),
       position: ItemPosition.get(index, rules.length),
       child: RuleItem(
-        hasMatch: true,
         isEditing: selected.isNotEmpty,
         rule: rule,
         isSelected: selected.contains(rule.id),

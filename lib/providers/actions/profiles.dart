@@ -9,10 +9,24 @@ class ProfilesAction extends _$ProfilesAction {
 
   void updateCurrentSelectedMap(String groupName, String proxyName) {
     final currentProfile = ref.read(currentProfileProvider);
-    if (currentProfile == null) return;
-    final current = currentProfile.selectedMap[groupName] ?? '';
-    if (current == proxyName) return;
-    final selectedMap = Map<String, String>.from(currentProfile.selectedMap);
+    if (currentProfile != null &&
+        currentProfile.selectedMap[groupName] != proxyName) {
+      final selectedMap = Map<String, String>.from(currentProfile.selectedMap)
+        ..[groupName] = proxyName;
+      ref
+          .read(profilesProvider.notifier)
+          .put(currentProfile.copyWith(selectedMap: selectedMap));
+    }
+  }
+
+  /// An empty [proxyName] forgets the group's pick.
+  void setSelection(int profileId, String groupName, String proxyName) {
+    final profile = ref.read(profilesProvider).getProfile(profileId);
+    if (profile == null ||
+        (profile.selectedMap[groupName] ?? '') == proxyName) {
+      return;
+    }
+    final selectedMap = Map<String, String>.from(profile.selectedMap);
     if (proxyName.isEmpty) {
       selectedMap.remove(groupName);
     } else {
@@ -20,7 +34,7 @@ class ProfilesAction extends _$ProfilesAction {
     }
     ref
         .read(profilesProvider.notifier)
-        .put(currentProfile.copyWith(selectedMap: selectedMap));
+        .put(profile.copyWith(selectedMap: selectedMap));
   }
 
   Future<void> deleteProfile(int id) async {
@@ -28,14 +42,10 @@ class ProfilesAction extends _$ProfilesAction {
     await clearEffect(id);
     final currentProfileId = ref.read(currentProfileIdProvider);
     if (currentProfileId == id) {
-      final profiles = ref.read(profilesProvider);
-      if (profiles.isNotEmpty) {
-        final updateId = profiles.first.id;
-        ref.read(currentProfileIdProvider.notifier).value = updateId;
-      } else {
-        ref.read(currentProfileIdProvider.notifier).value = null;
-        unawaited(ref.read(setupActionProvider.notifier).setRunning(false));
-      }
+      ref.read(currentProfileIdProvider.notifier).value = ref
+          .read(profilesProvider)
+          .firstOrNull
+          ?.id;
     }
   }
 
@@ -470,7 +480,7 @@ class ProfilesAction extends _$ProfilesAction {
       await profileFile.safeDelete(recursive: true);
     }
     try {
-      await _core.clearEffect(profileId);
+      await _core.api.clearEffect(profileId);
     } catch (error) {
       commonPrint.log(
         'clearEffect($profileId) failed: $error',

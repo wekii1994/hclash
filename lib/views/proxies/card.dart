@@ -16,9 +16,9 @@ void selectGroupProxy(
 }) {
   final isComputedSelected = groupType.isComputedSelected;
   if (isComputedSelected || groupType == GroupType.Selector) {
-    final pinnedProxyName = ref.read(selectedMapProvider)[groupName] ?? '';
+    final currentProxyName = ref.read(proxyNameProvider(groupName));
     final nextProxyName = switch (isComputedSelected) {
-      true => pinnedProxyName == proxyName ? '' : proxyName,
+      true => currentProxyName == proxyName ? '' : proxyName,
       false => proxyName,
     };
     ref
@@ -175,8 +175,9 @@ class ProxyCard extends ConsumerWidget {
     return Consumer(
       builder: (context, ref, _) {
         final inUse = ref.watch(
-          selectedProxyNameProvider(groupName)
-              .select((name) => name == proxy.name),
+          selectedProxyNameProvider(
+            groupName,
+          ).select((name) => name == proxy.name),
         );
         final pinned =
             groupType.isComputedSelected &&
@@ -240,8 +241,9 @@ class _ProxyDesc extends ConsumerWidget {
     final isGroup = GroupType.values.any((type) => type.name == proxy.type);
     final nodeName = isGroup
         ? ref.watch(
-            realSelectedProxyStateProvider(proxy.name)
-                .select((state) => state.proxyName),
+            realSelectedProxyStateProvider(
+              proxy.name,
+            ).select((state) => state.proxyName),
           )
         : proxy.name;
     return EmojiText(
@@ -330,7 +332,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
 
   @override
   Widget build(BuildContext context) {
-    final measure = globalState.measure;
+    final slot = globalState.measure.textHeight(AppTextStyle.footnote);
     final delay = ref.watch(
       delayProvider(proxyName: widget.proxy.name, testUrl: widget.testUrl),
     );
@@ -352,20 +354,18 @@ class _DelayTextState extends ConsumerState<_DelayText> {
       child: Focus(
         focusNode: _focusNode,
         child: SizedBox(
-          height: measure.textHeight(AppTextStyle.caption2),
+          height: slot,
           child: FadeBox(
             alignment: widget.alignment,
             child: phase != null || delay == null
                 ? SizedBox(
-                    height: measure.textHeight(AppTextStyle.caption2),
-                    width: measure.textHeight(AppTextStyle.caption2),
+                    height: slot,
+                    width: slot,
                     child: _withFocusRing(context, switch (phase) {
-                      DelayTestPhase.running => ActivityIndicator(
-                        size: measure.textHeight(AppTextStyle.caption2),
-                      ),
+                      DelayTestPhase.running => ActivityIndicator(size: slot),
                       DelayTestPhase.queued => GlyphIcon(
                         AppGlyphs.clock,
-                        size: measure.textHeight(AppTextStyle.caption2),
+                        size: slot,
                         color: context.colorScheme.onSurfaceVariant.opacity38,
                       ),
                       null => HoverTooltip(
@@ -373,10 +373,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: _handleTestCurrentDelay,
-                          child: GlyphIcon(
-                            AppGlyphs.bolt,
-                            size: measure.textHeight(AppTextStyle.caption2),
-                          ),
+                          child: GlyphIcon(AppGlyphs.bolt, size: slot),
                         ),
                       ),
                     }),

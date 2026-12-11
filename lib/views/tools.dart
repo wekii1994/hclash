@@ -16,7 +16,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'config/advanced.dart';
 import 'developer.dart';
 import 'disclaimer.dart';
-import 'failover_stats.dart';
 import 'theme.dart';
 
 class ToolsView extends ConsumerStatefulWidget {
@@ -27,22 +26,26 @@ class ToolsView extends ConsumerStatefulWidget {
 }
 
 class _ToolViewState extends ConsumerState<ToolsView> {
+  late final ScrollController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = sheetScrollController(context);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
   Widget _buildNavigationMenuItem(NavigationItem navigationItem) {
     return ListItem.open(
       leading: GlyphIcon(navigationItem.glyph),
       title: Text(navigationItem.label.label),
-      widget: navigationItem.builder(context),
+      builder: navigationItem.builder,
       forceFull: navigationItem.modes.contains(NavigationItemMode.moreFull),
-    );
-  }
-
-  Widget _getStatsList() {
-    final isZh = Localizations.localeOf(context).languageCode == 'zh';
-    return generateSection(
-      title: isZh ? '网络监控' : 'Monitoring',
-      items: [
-        const _FailoverStatsItem(),
-      ],
     );
   }
 
@@ -89,7 +92,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
           );
         },
       ),
-      _getStatsList(),
       _getSettingList(),
       _getOtherList(developerMode),
     ];
@@ -98,11 +100,10 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       body: Builder(
         builder: (context) => PrismListView(
           key: toolsStoreKey,
+          controller: _controller,
           itemCount: items.length,
           itemBuilder: (_, index) => items[index],
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
+          padding: context.listInsets.page(
             top: context.sectionsTopPadding,
             bottom: 20 + context.bottomInset,
           ),
@@ -129,14 +130,18 @@ class _LocaleItem extends ConsumerWidget {
     return ListItem<Locale?>.options(
       leading: const GlyphIcon(AppGlyphs.language),
       title: Text(context.appLocalizations.language),
-      options: [null, ...AppLocalizations.delegate.supportedLocales],
+      options: [null, ...AppLocalizations.supportedLocales],
       onChanged: (Locale? locale) {
         ref
             .read(appSettingProvider.notifier)
             .update((state) => state.copyWith(locale: locale?.toString()));
       },
       textBuilder: (locale) => _getLocaleString(context, locale),
-      value: currentLocale,
+      value: currentLocale == null
+          ? null
+          : basicLocaleListResolution([
+              currentLocale,
+            ], AppLocalizations.supportedLocales),
     );
   }
 }
@@ -254,27 +259,6 @@ class _DeveloperItem extends StatelessWidget {
       leading: const GlyphIcon(AppGlyphs.cpu),
       title: Text(context.appLocalizations.developerMode),
       widget: const DeveloperView(),
-    );
-  }
-}
-
-class _FailoverStatsItem extends ConsumerWidget {
-  const _FailoverStatsItem();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isZh = Localizations.localeOf(context).languageCode == 'zh';
-    final stats =
-        ref.watch(failoverStatsProvider).value ?? const FailoverStats();
-    return ListItem.open(
-      leading: const GlyphIcon(AppGlyphs.swap),
-      title: Text(isZh ? '故障转移统计' : 'Failover Statistics'),
-      subtitle: Text(
-        isZh
-            ? '今日触发 ${stats.todayCount} 次 · 总计 ${stats.totalCount} 次'
-            : 'Today: ${stats.todayCount} · Total: ${stats.totalCount}',
-      ),
-      widget: const FailoverStatsView(),
     );
   }
 }

@@ -1,15 +1,23 @@
 part of '../state.dart';
 
 @riverpod
-UpdateParams updateParams(Ref ref) {
+ConfigPatch updateParams(Ref ref) {
   final authentication = ref.watch(
     networkSettingProvider.select((state) => state.authentication),
   );
   final options = ref.watch(coreOptionsProvider);
+  final hostCredential = ref.watch(hostCredentialProvider);
+  final tunDisabled = ref.watch(tunDisabledThisRunProvider);
+  final trafficStatistics = ref.watch(
+    appSettingProvider.select((state) => state.trafficStatistics),
+  );
   return ref.watch(
     patchClashConfigProvider.select(
-      (state) => state.toUpdateParams(
+      (state) => configPatchOf(
+        (tunDisabled ? state.copyWith.tun(enable: false) : state)
+            .forTrafficStatistics(trafficStatistics),
         authentication: authentication.credentials,
+        hostCredential: hostCredential,
         options: options,
       ),
     ),
@@ -35,12 +43,17 @@ CoreOptions coreOptions(Ref ref) {
     testUrl: testUrl,
     skipCertVerify: !checkCertificate,
     delayTestTimeout: delayTestTimeout,
-    mitmCapture: mitmFeature && mitmCapture,
+    mitmCapture: mitmCapture,
   );
 }
 
 @riverpod
-({PatchClashConfig patchConfig, bool appendSystemDns, bool bypassPrivateRoute})
+({
+  PatchClashConfig patchConfig,
+  bool appendSystemDns,
+  bool bypassPrivateRoute,
+  Tailscale tailscale,
+})
 setupPatch(Ref ref) {
   return (
     patchConfig: ref.watch(
@@ -55,6 +68,7 @@ setupPatch(Ref ref) {
         ref.watch(
           networkSettingProvider.select((state) => state.bypassPrivateRoute),
         ),
+    tailscale: ref.watch(tailscaleSettingProvider),
   );
 }
 
@@ -82,8 +96,9 @@ TrayState trayState(Ref ref) {
       ),
     ),
   );
-  final groups = ref.watch(currentGroupsStateProvider).value;
-  final selectedMap = ref.watch(selectedMapProvider);
+  final groups = (trayPort?.listsGroups ?? false)
+      ? ref.watch(currentGroupsStateProvider).value
+      : const <Group>[];
   final safeMode = ref.watch(safeModeProvider);
   final suspended = ref.watch(suspendProvider);
   final hotKeys = _trayHotKeys(ref);
@@ -97,7 +112,10 @@ TrayState trayState(Ref ref) {
     isStart: isStart,
     suspended: isStart && suspended,
     groups: groups,
-    selectedMap: selectedMap,
+    selectedNames: {
+      for (final group in groups)
+        group.name: ?ref.watch(selectedProxyNameProvider(group.name)),
+    },
     showTrayTitle: appSetting.showTrayTitle,
     monochromeTrayIcon: appSetting.monochromeTrayIcon,
     safeMode: safeMode,
@@ -115,13 +133,17 @@ Map<HotAction, HotKeyAction> _trayHotKeys(Ref ref) {
   };
 }
 
-/// Measured delays of the proxies the tray lists, by group and then proxy
-/// name. Resolved like a proxy card, so a nested group shows its selection.
 @riverpod
-Map<String, Map<String, int>> trayDelays(Ref ref) {
-  final delayMap = ref.watch(delayDataSourceProvider);
+TrayDelays trayDelays(Ref ref) {
+  // Batches running delay results so the native menu does not rebuild per node.
+  Timer? refresh;
+  ref.listen(delayDataSourceProvider, (_, _) {
+    refresh ??= Timer(renderThrottleDuration, ref.invalidateSelf);
+  });
+  ref.onDispose(() => refresh?.cancel());
+  final delayMap = ref.read(delayDataSourceProvider);
   if (delayMap.isEmpty) {
-    return const {};
+    return const TrayDelays();
   }
   final groups = ref.watch(currentGroupsStateProvider).value;
   final allGroups = ref.watch(groupsProvider);
@@ -129,27 +151,66 @@ Map<String, Map<String, int>> trayDelays(Ref ref) {
   final defaultTestUrl = ref.watch(
     patchClashConfigProvider.select((state) => state.testUrl),
   );
-  final delays = <String, Map<String, int>>{};
+  final urlOf = <String, String>{};
+  final groupsByUrl = <String, List<Group>>{};
   for (final group in groups) {
-    final testUrl = group.testUrl.takeFirstValid([defaultTestUrl]);
-    final groupDelays = <String, int>{};
-    for (final proxy in group.all) {
+    final testUrl = urlOf[group.name] = group.testUrl.takeFirstValid([
+      defaultTestUrl,
+    ]);
+    (groupsByUrl[testUrl] ??= []).add(group);
+  }
+  final byUrl = <String, Map<String, int>>{};
+  for (final entry in groupsByUrl.entries) {
+    final testUrl = entry.key;
+    final urlGroups = entry.value;
+    final delays = byUrl[testUrl] = <String, int>{};
+    final raw = delayMap[testUrl];
+    if (raw != null && raw.isNotEmpty) {
+      var memberCount = 0;
+      for (final group in urlGroups) {
+        memberCount += group.all.length;
+      }
+      if (raw.length * urlGroups.length < memberCount) {
+        for (final item in raw.entries) {
+          final value = item.value;
+          if (value == null || value == 0) {
+            continue;
+          }
+          final name = item.key;
+          if (urlGroups.any((group) => isGroupMember(group, name))) {
+            delays[name] = value;
+          }
+        }
+      } else {
+        for (final group in urlGroups) {
+          for (final proxy in group.all) {
+            final name = proxy.name;
+            final value = raw[name];
+            if (value == null || value == 0) {
+              continue;
+            }
+            delays[name] = value;
+          }
+        }
+      }
+    }
+    for (final nested in allGroups) {
       final delay = computeProxyDelayState(
-        proxyName: proxy.name,
+        proxyName: nested.name,
         testUrl: testUrl,
         groups: allGroups,
         selectedMap: selectedMap,
         delayMap: delayMap,
       ).delay;
-      if (delay != 0) {
-        groupDelays[proxy.name] = delay;
+      if (delay != 0 &&
+          urlGroups.any((group) => isGroupMember(group, nested.name))) {
+        delays[nested.name] = delay;
+      } else {
+        delays.remove(nested.name);
       }
     }
-    if (groupDelays.isNotEmpty) {
-      delays[group.name] = groupDelays;
-    }
   }
-  return delays;
+  return TrayDelays(urlOf: urlOf, byUrl: byUrl);
 }
 
 @riverpod
@@ -157,10 +218,13 @@ TrayTitleState trayTitleState(Ref ref) {
   final showTrayTitle = ref.watch(
     appSettingProvider.select((state) => state.showTrayTitle),
   );
+  if (!showTrayTitle) {
+    return const TrayTitleState(showTrayTitle: false, traffic: Traffic());
+  }
   final traffic = ref.watch(
     trafficsProvider.select((state) => state.list.safeLast(const Traffic())),
   );
-  return TrayTitleState(showTrayTitle: showTrayTitle, traffic: traffic);
+  return TrayTitleState(showTrayTitle: true, traffic: traffic);
 }
 
 @riverpod
@@ -173,86 +237,6 @@ HotKeyAction getHotKeyAction(Ref ref, HotAction hotAction) {
   );
 }
 
-@riverpod
-bool shouldPatchSystemDns(Ref ref) {
-  final autoSetSystemDns = ref.watch(
-    networkSettingProvider.select((state) => state.autoSetSystemDns),
-  );
-  if (!autoSetSystemDns || ref.watch(safeModeProvider)) {
-    return false;
-  }
-  final isStart = ref.watch(runTimeProvider.select((state) => state != null));
-  final tunEnable = ref.watch(
-    patchClashConfigProvider.select((state) => state.tun.enable),
-  );
-  final authorizationState = ref.watch(authorizedTunEnableProvider);
-  return isStart &&
-      tunEnable &&
-      authorizationState == TunAuthorizationState.authorized;
-}
-
-final _regionCodeRegex = RegExp(
-  r'(^|[^a-z0-9])(hk|tw|jp|sg|us|kr|uk|de|fr)($|[^a-z0-9])',
-);
-
-const _strongEntryKeywords = [
-  '节点选择',
-  '选择节点',
-  '默认代理',
-  '代理模式',
-  '科学上网',
-  'proxy',
-  'proxies',
-  'default',
-  'select',
-  '🚀',
-  '🔰',
-];
-
-const _broadEntryKeywords = ['全球', '代理', '节点', '主', '自动', 'auto'];
-
-const _subRuleExcludeKeywords = [
-  '手动',
-  'manual',
-  '奈飞',
-  'netflix',
-  'bili',
-  '哔哩',
-  'openai',
-  'chatgpt',
-  'telegram',
-  '电报',
-  'youtube',
-  '油管',
-  'spotify',
-  'disney',
-  'steam',
-  'game',
-  '游戏',
-  'apple',
-  '微软',
-  'microsoft',
-  '漏网之鱼',
-  '直连',
-  '拒绝',
-  '香港',
-  '台湾',
-  '日本',
-  '新加坡',
-  '美国',
-  '韩国',
-  '英国',
-  '德国',
-  '狮城',
-];
-
-bool _isExcludedSubGroup(String lowerName) {
-  if (_subRuleExcludeKeywords.any(lowerName.contains)) {
-    return true;
-  }
-  return _regionCodeRegex.hasMatch(lowerName);
-}
-
 Group? _findPrimaryGroup(
   List<Group> groups,
   Mode mode, {
@@ -263,70 +247,130 @@ Group? _findPrimaryGroup(
     return groups.getGroup('GLOBAL') ?? groups.first;
   }
 
-  final visibleGroups = groups
-      .where((g) => g.name.toUpperCase() != 'GLOBAL' && g.hidden != true)
+  final nonGlobalGroups =
+      groups.where((g) => g.name.toUpperCase() != 'GLOBAL').toList();
+  if (nonGlobalGroups.isEmpty) return groups.first;
+
+  final selectorGroups = nonGlobalGroups
+      .where(
+        (g) => g.type == GroupType.Selector || g.type == GroupType.Smart,
+      )
       .toList();
-  final candidates = visibleGroups.isNotEmpty
-      ? visibleGroups
-      : groups.where((g) => g.name.toUpperCase() != 'GLOBAL').toList();
-  if (candidates.isEmpty) return groups.first;
+  final searchPool =
+      selectorGroups.isNotEmpty ? selectorGroups : nonGlobalGroups;
 
-  // 统计拓扑引用关系：入度（被其他组引用次数）与子策略组出度（包含多少个子策略组）
-  final groupNames = candidates.map((g) => g.name).toSet();
-  final inDegree = <String, int>{for (final g in candidates) g.name: 0};
-  final subGroupCount = <String, int>{for (final g in candidates) g.name: 0};
-
-  for (final g in candidates) {
-    var subCount = 0;
+  final groupNames = nonGlobalGroups.map((g) => g.name).toSet();
+  final referencedGroupNames = <String>{};
+  for (final g in nonGlobalGroups) {
     for (final proxy in g.all) {
-      if (groupNames.contains(proxy.name) && proxy.name != g.name) {
-        inDegree[proxy.name] = (inDegree[proxy.name] ?? 0) + 1;
-        subCount++;
+      if (groupNames.contains(proxy.name)) {
+        referencedGroupNames.add(proxy.name);
       }
     }
-    subGroupCount[g.name] = subCount;
   }
+  final rootGroups =
+      searchPool.where((g) => !referencedGroupNames.contains(g.name)).toList();
 
-  int scoreGroup(Group g) {
-    var score = 0;
-    final lowerName = g.name.toLowerCase();
-    final isRoot = (inDegree[g.name] ?? 0) == 0;
-    final hasSubGroups = (subGroupCount[g.name] ?? 0) > 0;
-    final excluded = _isExcludedSubGroup(lowerName);
+  final candidatePool = rootGroups.isNotEmpty ? rootGroups : searchPool;
 
-    if (isRoot) score += 400;
-    if (g.type == GroupType.Selector) score += 200;
-    if (hasSubGroups) score += 150 + (subGroupCount[g.name]!.clamp(0, 20) * 5);
+  const strongPrimaryKeywords = [
+    '节点选择',
+    '选择节点',
+    '默认代理',
+    '代理模式',
+    '科学上网',
+    'proxy',
+    'proxies',
+    'default',
+    'select',
+    '🚀',
+    '🔰',
+  ];
 
-    if (!excluded) {
-      final strongIdx = _strongEntryKeywords.indexWhere(lowerName.contains);
-      if (strongIdx != -1) {
-        score += 500 - strongIdx * 10;
-      } else if (_broadEntryKeywords.any(lowerName.contains)) {
-        score += 180;
+  const broadPrimaryKeywords = ['全球', '代理', '节点', '主'];
+
+  const excludeKeywords = [
+    '手动',
+    'manual',
+    '奈飞',
+    'netflix',
+    'bili',
+    '哔哩',
+    'openai',
+    'chatgpt',
+    'telegram',
+    '电报',
+    'youtube',
+    '油管',
+    'spotify',
+    'disney',
+    'steam',
+    'game',
+    '游戏',
+    'apple',
+    '微软',
+    'microsoft',
+    '漏网之鱼',
+    '直连',
+    '拒绝',
+    '香港',
+    '台湾',
+    '日本',
+    '新加坡',
+    '美国',
+    '韩国',
+    '英国',
+    '德国',
+    '狮城',
+    'hk',
+    'tw',
+    'jp',
+    'sg',
+    'us',
+    'kr',
+  ];
+
+  bool isExcluded(String lowerName) =>
+      excludeKeywords.any((k) => lowerName.contains(k));
+
+  for (final keyword in strongPrimaryKeywords) {
+    for (final group in candidatePool) {
+      final lowerName = group.name.toLowerCase();
+      if (!isExcluded(lowerName) && lowerName.contains(keyword)) {
+        return group;
       }
-    } else {
-      score -= 350;
-    }
-
-    if (currentGroupName != null && g.name == currentGroupName) {
-      score += 80;
-    }
-    score += g.all.length.clamp(0, 50);
-    return score;
-  }
-
-  var bestGroup = candidates.first;
-  var bestScore = scoreGroup(bestGroup);
-  for (var i = 1; i < candidates.length; i++) {
-    final g = candidates[i];
-    final s = scoreGroup(g);
-    if (s > bestScore) {
-      bestScore = s;
-      bestGroup = g;
     }
   }
-  return bestGroup;
+
+  final rootWithSub = rootGroups
+      .where((g) => g.all.any((p) => groupNames.contains(p.name)))
+      .toList();
+  if (rootWithSub.isNotEmpty) {
+    rootWithSub.sort((a, b) => b.all.length.compareTo(a.all.length));
+    return rootWithSub.first;
+  }
+
+  for (final keyword in broadPrimaryKeywords) {
+    for (final group in candidatePool) {
+      final lowerName = group.name.toLowerCase();
+      if (!isExcluded(lowerName) && lowerName.contains(keyword)) {
+        return group;
+      }
+    }
+  }
+
+  if (currentGroupName != null && currentGroupName.isNotEmpty) {
+    final currentGroup = groups.getGroup(currentGroupName);
+    if (currentGroup != null && currentGroup.name.toUpperCase() != 'GLOBAL') {
+      return currentGroup;
+    }
+  }
+
+  if (rootGroups.isNotEmpty) {
+    rootGroups.sort((a, b) => b.all.length.compareTo(a.all.length));
+    return rootGroups.first;
+  }
+  return searchPool.first;
 }
 
 String _resolveNotificationTitle({
@@ -363,7 +407,10 @@ String _resolveNotificationTitle({
       return resolvedName;
     }
   }
-  return fallbackLabel.isNotEmpty ? fallbackLabel : 'hclash';
+  if (fallbackLabel.isNotEmpty) {
+    return fallbackLabel;
+  }
+  return 'hclash';
 }
 
 @riverpod
@@ -380,6 +427,7 @@ SharedState sharedState(Ref ref) {
   final currentGroupName = ref.watch(
     currentProfileProvider.select((state) => state?.currentGroupName),
   );
+  final groups = ref.watch(groupsProvider);
   final mode = ref.watch(
     patchClashConfigProvider.select((state) => state.mode),
   );
@@ -389,27 +437,20 @@ SharedState sharedState(Ref ref) {
         onlyStatisticsProxy: state.onlyStatisticsProxy,
         showStopAction: state.showNotificationStopAction,
         checkCertificate: state.checkCertificate,
-        delayTestTimeout: state.delayTestTimeout,
       ),
     ),
+  );
+  final currentProfileName = _resolveNotificationTitle(
+    groups: groups,
+    selectedMap: currentProfile.selectedMap,
+    mode: mode,
+    currentGroupName: currentGroupName,
+    fallbackLabel: currentProfile.label,
+    directLabel: currentAppLocalizations.direct,
   );
   final selectedMap = currentProfile.selectedMap;
-  final fallbackLabel = currentProfile.label;
-  final directLabel = currentAppLocalizations.direct;
-
-  // 仅当解析出的最终节点标题字符串发生变化时才触发重建，忽略测速时的 delay 变化
-  final currentProfileName = ref.watch(
-    groupsProvider.select(
-      (groups) => _resolveNotificationTitle(
-        groups: groups,
-        selectedMap: selectedMap,
-        mode: mode,
-        currentGroupName: currentGroupName,
-        fallbackLabel: fallbackLabel,
-        directLabel: directLabel,
-      ),
-    ),
-  );
+  final hostCredential = ref.watch(hostCredentialProvider);
+  final safeMode = ref.watch(safeModeProvider);
   final onlyStatisticsProxy = appSetting.onlyStatisticsProxy;
   return SharedState(
     currentProfileName: currentProfileName,
@@ -418,17 +459,29 @@ SharedState sharedState(Ref ref) {
     stopText: currentAppLocalizations.stop,
     stopTip: currentAppLocalizations.stopVpn,
     startTip: currentAppLocalizations.startVpn,
-    localNetworkTip: currentAppLocalizations.localNetworkDeniedTip,
     setupParams: SetupParams(
       selectedMap: selectedMap,
       options: ref.watch(coreOptionsProvider),
+      host: ref.watch(
+        patchClashConfigProvider.select(
+          (config) => hostSettingsOf(
+            config,
+            credential: hostCredential,
+            safeMode: safeMode,
+          ),
+        ),
+      ),
     ),
     vpnOptions: ref.watch(vpnOptionsProvider).value,
+    mitm: ref.watch(
+      patchClashConfigProvider.select((config) => config.mitm.enable),
+    ),
   );
 }
 
 @Riverpod(keepAlive: true)
-Future<List<String>> vpnRouteAddress(Ref ref) {
+Future<List<String>> vpnRouteAddress(Ref ref) async {
+  final modules = ref.watch(mitmModuleNetworkProvider.future);
   final routes = ref.watch(
     patchClashConfigProvider.select(
       (state) => Tun(
@@ -440,7 +493,18 @@ Future<List<String>> vpnRouteAddress(Ref ref) {
   final bypassPrivateRoute = ref.watch(
     networkSettingProvider.select((state) => state.bypassPrivateRoute),
   );
-  return routes.vpnRouteAddress(bypassPrivateRoute: bypassPrivateRoute);
+  final network = await modules;
+  return routes
+      .copyWith(
+        routeAddress: routes.routeAddress.isEmpty
+            ? const []
+            : {...routes.routeAddress, ...network.routeAddress}.toList(),
+        routeExcludeAddress: {
+          ...routes.routeExcludeAddress,
+          ...?network.routeExcludeAddress?.values,
+        }.toList(),
+      )
+      .vpnRouteAddress(bypassPrivateRoute: bypassPrivateRoute);
 }
 
 @Riverpod(keepAlive: true)
@@ -461,10 +525,10 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   final vpnSetting = ref.watch(vpnSettingProvider);
   final safeMode = ref.watch(safeModeProvider);
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
+  final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
   return VpnOptions(
     enable: vpnSetting.enable && !safeMode,
-    stack: tun.stack.name,
     // VpnService.setHttpProxy cannot carry credentials, so an authenticated
     // mixed port is left to TUN instead of declared as the system proxy.
     systemProxy:
@@ -474,7 +538,9 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     dnsHijacking: vpnSetting.dnsHijacking,
     accessControlProps: vpnSetting.accessControlProps,
     allowBypass: vpnSetting.allowBypass,
-    bypassDomain: networkSetting.bypassDomain,
+    bypassDomain:
+        (await modules).bypassDomain?.applyTo(networkSetting.bypassDomain) ??
+        networkSetting.bypassDomain,
     routeAddress: await routeAddress,
     mtu: tun.mtu,
     congestionController: tun.congestionController,
@@ -495,4 +561,34 @@ bool suspend(Ref ref) {
   final currentSSID = ref.watch(currentSSIDProvider);
   final excludeSSIDs = ref.watch(excludeSSIDsProvider);
   return excludeSSIDs.contains(currentSSID);
+}
+
+/// Keeps a start on screen for [minimumStart] so a fast restart does not flash.
+@riverpod
+class HeldCoreStatus extends _$HeldCoreStatus {
+  static const minimumStart = Duration(milliseconds: 1500);
+
+  Timer? _hold;
+
+  @override
+  CoreStatus build() {
+    ref.onDispose(() => _hold?.cancel());
+    ref.listen(coreStatusProvider, (_, next) {
+      switch (next) {
+        case CoreStatus.connecting:
+          _hold ??= Timer(minimumStart, () {
+            _hold = null;
+            state = ref.read(coreStatusProvider);
+          });
+          state = next;
+        case CoreStatus.disconnected:
+          _hold?.cancel();
+          _hold = null;
+          state = next;
+        case CoreStatus.connected:
+          if (_hold == null) state = next;
+      }
+    });
+    return ref.read(coreStatusProvider);
+  }
 }

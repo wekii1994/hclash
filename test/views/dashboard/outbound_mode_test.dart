@@ -1,5 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -21,7 +22,10 @@ void main() {
 
   setUp(() {
     container = ProviderContainer(
-      overrides: [profilesProvider.overrideWith(TestProfiles.new)],
+      overrides: [
+        profilesProvider.overrideWith(TestProfiles.new),
+        currentProfileProvider.overrideWithValue(Profile.normal(label: 'p')),
+      ],
     );
     globalState.container = container;
   });
@@ -92,8 +96,9 @@ void main() {
     tester,
   ) async {
     await pump(tester, const OutboundModeCard());
-    final colorScheme = Theme.of(tester.element(find.byType(OutboundModeCard)))
-        .colorScheme;
+    final colorScheme = Theme.of(
+      tester.element(find.byType(OutboundModeCard)),
+    ).colorScheme;
     expect(decorationOf(tester, Mode.rule).color, colorScheme.primary);
     final innerRadius = startRadiusOf(tester, Mode.direct);
 
@@ -111,8 +116,9 @@ void main() {
       tester,
       const LiquidGlassScope(enabled: true, child: OutboundModeCard()),
     );
-    final colorScheme = Theme.of(tester.element(find.byType(OutboundModeCard)))
-        .colorScheme;
+    final colorScheme = Theme.of(
+      tester.element(find.byType(OutboundModeCard)),
+    ).colorScheme;
 
     expect(find.byType(LiquidGlass), findsNothing);
     expect(decorationOf(tester, Mode.rule).color, colorScheme.primary);
@@ -122,8 +128,9 @@ void main() {
     tester,
   ) async {
     await pump(tester, const OutboundModeCard());
-    final colorScheme = Theme.of(tester.element(find.byType(OutboundModeCard)))
-        .colorScheme;
+    final colorScheme = Theme.of(
+      tester.element(find.byType(OutboundModeCard)),
+    ).colorScheme;
     double swellOf(Mode mode) {
       final box = tester.renderObject<RenderBox>(buttonOf(mode));
       return ElasticPress.paintBoundsOf(box).width / box.size.width;
@@ -175,6 +182,34 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(patchClashConfigProvider).mode, Mode.global);
+  });
+
+  testWidgets('without a profile the card and the bar say everything goes '
+      'direct instead of offering modes', (tester) async {
+    container.dispose();
+    container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(TestProfiles.new),
+        currentProfileProvider.overrideWithValue(null),
+      ],
+    );
+    globalState.container = container;
+    for (final widget in const [
+      OutboundModeCard(),
+      DashboardDensityScope(
+        density: DashboardDensity.standard,
+        scale: 1,
+        child: SizedBox(height: 64, child: OutboundModeBar()),
+      ),
+    ]) {
+      await pump(tester, widget, width: 600);
+
+      expect(
+        find.text(currentAppLocalizations.noProfileDirect),
+        findsOneWidget,
+      );
+      expect(find.byType(ConnectedButton), findsNothing);
+    }
   });
 
   testWidgets('large text on a narrow phone still fits', (tester) async {

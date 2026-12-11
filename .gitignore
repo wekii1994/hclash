@@ -64,9 +64,11 @@ docs/
 /android/core/**/jniLibs/
 
 #FlClash
+/core/
 /libclash/
 /android/app/src/main/jniLibs/
 /services/helper/target
+/android/core/jni/target
 /macos/**/Package.resolved
 /macos/build/
 /env.json
@@ -80,6 +82,3 @@ devtools_options.yaml
 .fvmrc
 /coverage/lcov.info
 
-# Local signing material
-/android/app/keystore.jks
-/android/local.properties

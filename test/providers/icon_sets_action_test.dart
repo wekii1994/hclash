@@ -2,10 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/database/database.dart' as db;
-import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/database.dart';
@@ -14,6 +12,8 @@ import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
+
+import '../helpers/database.dart';
 
 String _iconSetJson(String name, List<String> icons) => json.encode({
   'name': name,
@@ -33,7 +33,7 @@ void main() {
   late ProviderContainer container;
 
   setUpAll(() async {
-    await AppLocalizations.load(const Locale('en'));
+    loadAppLocalizations(const Locale('en'));
     globalState.packageInfo = PackageInfo(
       appName: 'FlClash',
       packageName: 'com.follow.clash',
@@ -60,16 +60,11 @@ void main() {
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = bindingOverrides);
     held = null;
-    testDatabase = db.Database(NativeDatabase.memory());
-    db.database = testDatabase;
+    testDatabase = useTestDatabase();
     container = ProviderContainer();
+    addTearDown(container.dispose);
     globalState.container = container;
     container.listen(iconSetsProvider, (_, _) {});
-  });
-
-  tearDown(() async {
-    container.dispose();
-    await testDatabase.close();
   });
 
   String urlOf(String path) => 'http://127.0.0.1:${server.port}/$path';

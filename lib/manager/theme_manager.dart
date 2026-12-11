@@ -151,23 +151,21 @@ class _AppMediaQuery extends ConsumerWidget {
     final effectiveScale = pageScale.isFinite
         ? pageScale.clamp(minPageScale, maxPageScale).toDouble()
         : defaultPageScale;
-    final originalSize = mediaQueryData.size;
-    if (originalSize.isEmpty) {
-      return MediaQuery(data: mediaQueryData, child: child);
+    if ((effectiveScale - 1.0).abs() < 0.001) {
+      return MediaQuery(
+        data: mediaQueryData,
+        child: child,
+      );
     }
-    final isDefaultScale = (effectiveScale - 1.0).abs() < 0.001;
-    final scaledSize = isDefaultScale
-        ? originalSize
-        : originalSize / effectiveScale;
+    final originalSize = mediaQueryData.size;
+    final scaledSize = originalSize / effectiveScale;
     return MediaQuery(
-      data: isDefaultScale
-          ? mediaQueryData
-          : mediaQueryData.copyWith(
-              size: scaledSize,
-              padding: mediaQueryData.padding / effectiveScale,
-              viewPadding: mediaQueryData.viewPadding / effectiveScale,
-              viewInsets: mediaQueryData.viewInsets / effectiveScale,
-            ),
+      data: mediaQueryData.copyWith(
+        size: scaledSize,
+        padding: mediaQueryData.padding / effectiveScale,
+        viewPadding: mediaQueryData.viewPadding / effectiveScale,
+        viewInsets: mediaQueryData.viewInsets / effectiveScale,
+      ),
       child: SizedBox(
         width: originalSize.width,
         height: originalSize.height,

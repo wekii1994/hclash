@@ -1,7 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:ffi/ffi.dart';
 import 'package:fl_clash/common/boot_record.dart';
 import 'package:fl_clash/common/common.dart';
@@ -12,11 +11,10 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:prism_ui/banner.dart';
+import 'package:rust_api/rust_api.dart' as rust_api;
 
-typedef ProcessRunner = Future<ProcessResult> Function(
-  String executable,
-  List<String> arguments,
-);
+typedef ProcessRunner =
+    Future<ProcessResult> Function(String executable, List<String> arguments);
 
 class System {
   static System? _instance;
@@ -44,31 +42,15 @@ class System {
 
   bool get isTV => _isTV;
 
+  /// The OS major version: the API level on Android, the macOS major
+  /// version, 10 on Windows 10 and 11 alike, and 0 elsewhere.
   Future<int> init() async {
-    final BaseDeviceInfo deviceInfo;
-    try {
-      deviceInfo = await DeviceInfoPlugin().deviceInfo;
-    } on RangeError {
-      // device_info_plus turns the registry InstallDate into a DateTime, and
-      // some Windows installs store a value past DateTime's range.
-      if (isWindows) return 0;
-      rethrow;
+    if (isAndroid) {
+      final info = await app!.getDeviceInfo();
+      _isTV = info.isTelevision;
+      return info.sdkInt;
     }
-    _isTV = switch (deviceInfo) {
-      AndroidDeviceInfo(:final systemFeatures) => systemFeatures.any(
-        const {
-          'android.hardware.type.television',
-          'android.software.leanback',
-        }.contains,
-      ),
-      _ => false,
-    };
-    return switch (Platform.operatingSystem) {
-      'macos' => (deviceInfo as MacOsDeviceInfo).majorVersion,
-      'android' => (deviceInfo as AndroidDeviceInfo).version.sdkInt,
-      'windows' => (deviceInfo as WindowsDeviceInfo).majorVersion,
-      String() => 0,
-    };
+    return rust_api.osMajorVersion();
   }
 
   Future<AppExitInfo?> lastExitInfo() async {
@@ -106,14 +88,24 @@ class System {
   @visibleForTesting
   static String macOSElevationShell(String corePath) {
     final path = _shellEscape(corePath);
-    return 'chown root:admin $path && chmod 4750 $path';
+    return '[ -f $path ] && [ ! -L $path ] && '
+        'chown -h root:admin $path && chmod 4750 $path';
+  }
+
+  @visibleForTesting
+  static String appleScriptElevationCommand(String corePath) {
+    final escaped = macOSElevationShell(
+      corePath,
+    ).replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+    return 'do shell script "$escaped" with administrator privileges';
   }
 
   @visibleForTesting
   static String linuxElevationShell(String corePath) {
     final path = _shellEscape(corePath);
     return 'group=\$(id -g "\${PKEXEC_UID:-\$SUDO_UID}") && '
-        'chown "root:\$group" $path && '
+        '[ -f $path ] && [ ! -L $path ] && '
+        'chown -h "root:\$group" $path && '
         'chmod 4750 $path';
   }
 
@@ -139,6 +131,26 @@ class System {
 
   bool get hasHelperService =>
       isWindows || (isLinux && !isAppImage && _hasSystemd);
+
+  /// `SERVICE_DISABLED`, the service start type no start request can override.
+  static const _serviceDisabled = 4;
+
+  /// Says nothing of whether it runs; a registration this account cannot
+  /// read, or one the SCM has marked for deletion, counts as none.
+  bool get helperServiceInstalled {
+    if (Platform.isLinux) {
+      return File(helperUnitPath).existsSync();
+    }
+    if (Platform.isWindows) {
+      int? read(String value) =>
+          rust_api.readLocalMachineDword(key: helperServiceKey, value: value);
+      final start = read('Start');
+      return start != null &&
+          start != _serviceDisabled &&
+          read('DeleteFlag') != 1;
+    }
+    return false;
+  }
 
   Future<bool> checkIsAdmin() async {
     if (hasHelperService) {
@@ -244,11 +256,7 @@ class System {
         );
         return AuthorizeCode.error;
       }
-      final shell = macOSElevationShell(appPath.corePath);
-      final arguments = [
-        '-e',
-        'do shell script "$shell" with administrator privileges',
-      ];
+      final arguments = ['-e', appleScriptElevationCommand(appPath.corePath)];
       final result = await runProcess('osascript', arguments);
       if (result.exitCode != 0) {
         return AuthorizeCode.error;
@@ -278,14 +286,51 @@ class System {
 
 final system = System();
 
+// Coupled to `EXIT_CODE_INSECURE_INSTALL_DIR` in `services/helper/src/service/windows.rs`.
+const helperInsecureInstallDirExitCode = 78;
+
+enum HelperInstallResult { launched, failed, insecureInstallDir }
+
+final class _ShellExecuteInfoW extends Struct {
+  @Uint32()
+  external int cbSize;
+  @Uint32()
+  external int fMask;
+  @IntPtr()
+  external int hwnd;
+  external Pointer<Utf16> lpVerb;
+  external Pointer<Utf16> lpFile;
+  external Pointer<Utf16> lpParameters;
+  external Pointer<Utf16> lpDirectory;
+  @Int32()
+  external int nShow;
+  @IntPtr()
+  external int hInstApp;
+  external Pointer<Void> lpIDList;
+  external Pointer<Utf16> lpClass;
+  @IntPtr()
+  external int hkeyClass;
+  @Uint32()
+  external int dwHotKey;
+  @IntPtr()
+  external int hIconOrMonitor;
+  @IntPtr()
+  external int hProcess;
+}
+
 class Windows {
   static Windows? _instance;
   static const _swHide = 0;
   static const _swShowNormal = 1;
+  static const _seeMaskNoCloseProcess = 0x00000040;
+  static const _seeMaskFlagNoUi = 0x00000400;
+  static const _stillActive = 259;
   late DynamicLibrary _shell32;
+  late DynamicLibrary _kernel32;
 
   Windows._internal() {
     _shell32 = DynamicLibrary.open('shell32.dll');
+    _kernel32 = DynamicLibrary.open('kernel32.dll');
   }
 
   factory Windows() {
@@ -293,53 +338,76 @@ class Windows {
     return _instance!;
   }
 
-  bool runas(String command, String arguments, {bool showWindow = true}) {
+  /// Returns `null` if launching fails (including UAC cancel); returns `0` when
+  /// [waitExit] is omitted or no process handle is returned, or the child exit
+  /// code (259 if still running when [waitExit] elapses).
+  Future<int?> runas(
+    String command,
+    String arguments, {
+    bool showWindow = true,
+    Duration? waitExit,
+  }) async {
     final commandPtr = command.toNativeUtf16();
     final argumentsPtr = arguments.toNativeUtf16();
     final operationPtr = 'runas'.toNativeUtf16();
-
-    final shellExecute = _shell32
-        .lookupFunction<
-          Int32 Function(
-            Pointer<Utf16> hwnd,
-            Pointer<Utf16> lpOperation,
-            Pointer<Utf16> lpFile,
-            Pointer<Utf16> lpParameters,
-            Pointer<Utf16> lpDirectory,
-            Int32 nShowCmd,
-          ),
-          int Function(
-            Pointer<Utf16> hwnd,
-            Pointer<Utf16> lpOperation,
-            Pointer<Utf16> lpFile,
-            Pointer<Utf16> lpParameters,
-            Pointer<Utf16> lpDirectory,
-            int nShowCmd,
-          )
-        >('ShellExecuteW');
-
-    final result = shellExecute(
-      nullptr,
-      operationPtr,
-      commandPtr,
-      argumentsPtr,
-      nullptr,
-      showWindow ? _swShowNormal : _swHide,
-    );
-
-    calloc.free(commandPtr);
-    calloc.free(argumentsPtr);
-    calloc.free(operationPtr);
-
-    commonPrint.log(
-      'windows runas: $command $arguments resultCode:$result',
-      logLevel: LogLevel.warning,
-    );
-
-    if (result <= 32) {
-      return false;
+    final info = calloc<_ShellExecuteInfoW>();
+    final exitCode = calloc<Uint32>();
+    try {
+      info.ref
+        ..cbSize = sizeOf<_ShellExecuteInfoW>()
+        ..fMask =
+            _seeMaskFlagNoUi | (waitExit != null ? _seeMaskNoCloseProcess : 0)
+        ..lpVerb = operationPtr
+        ..lpFile = commandPtr
+        ..lpParameters = argumentsPtr
+        ..nShow = showWindow ? _swShowNormal : _swHide;
+      final shellExecuteEx = _shell32
+          .lookupFunction<
+            Int32 Function(Pointer<_ShellExecuteInfoW>),
+            int Function(Pointer<_ShellExecuteInfoW>)
+          >('ShellExecuteExW');
+      if (shellExecuteEx(info) == 0) {
+        commonPrint.log(
+          'windows runas failed: $command $arguments',
+          logLevel: LogLevel.warning,
+        );
+        return null;
+      }
+      if (waitExit == null) {
+        return 0;
+      }
+      final process = info.ref.hProcess;
+      if (process == 0) {
+        return 0;
+      }
+      final getExitCodeProcess = _kernel32
+          .lookupFunction<
+            Int32 Function(IntPtr, Pointer<Uint32>),
+            int Function(int, Pointer<Uint32>)
+          >('GetExitCodeProcess');
+      final closeHandle = _kernel32
+          .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+            'CloseHandle',
+          );
+      try {
+        final stopwatch = Stopwatch()..start();
+        while (getExitCodeProcess(process, exitCode) != 0 &&
+            exitCode.value == _stillActive &&
+            stopwatch.elapsed < waitExit) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      } finally {
+        closeHandle(process);
+      }
+      commonPrint.log('windows runas exit code: ${exitCode.value}');
+      return exitCode.value;
+    } finally {
+      calloc.free(info);
+      calloc.free(exitCode);
+      calloc.free(commandPtr);
+      calloc.free(argumentsPtr);
+      calloc.free(operationPtr);
     }
-    return true;
   }
 
   /// The installer may be another administrator, so this process names the owner.
@@ -347,15 +415,32 @@ class Windows {
   static String installArguments(int ownerPid) =>
       'install --owner-pid $ownerPid';
 
-  Future<AuthorizeCode> registerService() {
-    return registerHelperService(
-      () async =>
-          runas(appPath.helperPath, installArguments(pid), showWindow: false),
+  @visibleForTesting
+  static HelperInstallResult helperInstallResultOf(int? exitCode) =>
+      switch (exitCode) {
+        null => HelperInstallResult.failed,
+        helperInsecureInstallDirExitCode =>
+          HelperInstallResult.insecureInstallDir,
+        0 || _stillActive => HelperInstallResult.launched,
+        _ => HelperInstallResult.failed,
+      };
+
+  Future<HelperInstallResult> _runasInstall() async {
+    final exitCode = await runas(
+      appPath.helperPath,
+      installArguments(pid),
+      showWindow: false,
+      waitExit: const Duration(seconds: 12),
     );
+    return helperInstallResultOf(exitCode);
+  }
+
+  Future<AuthorizeCode> registerService() {
+    return registerHelperService(_runasInstall);
   }
 }
 
-typedef ElevatedHelperInstaller = Future<bool> Function();
+typedef ElevatedHelperInstaller = Future<HelperInstallResult> Function();
 
 @visibleForTesting
 Future<AuthorizeCode> registerHelperService(
@@ -385,15 +470,24 @@ Future<AuthorizeCode> registerHelperService(
     'helper service is unavailable, requesting elevated installation',
     logLevel: LogLevel.warning,
   );
-  if (!await install()) {
-    commonPrint.log(
-      'failed to launch elevated helper installation',
-      logLevel: LogLevel.error,
-    );
-    return AuthorizeCode.error;
+  switch (await install()) {
+    case HelperInstallResult.failed:
+      commonPrint.log(
+        'failed to launch elevated helper installation',
+        logLevel: LogLevel.error,
+      );
+      return AuthorizeCode.error;
+    case HelperInstallResult.insecureInstallDir:
+      commonPrint.log(
+        'helper service rejected insecure installation directory permissions',
+        logLevel: LogLevel.error,
+      );
+      return AuthorizeCode.insecureInstallDir;
+    case HelperInstallResult.launched:
+      break;
   }
 
-  final isRunning = await _waitForHelperService();
+  final isRunning = await waitForHelperService();
   commonPrint.log(
     isRunning
         ? 'helper service installation completed'
@@ -403,7 +497,7 @@ Future<AuthorizeCode> registerHelperService(
   return isRunning ? AuthorizeCode.success : AuthorizeCode.error;
 }
 
-Future<bool> _waitForHelperService({
+Future<bool> waitForHelperService({
   Duration timeout = const Duration(seconds: 6),
 }) async {
   const interval = Duration(seconds: 1);
@@ -439,16 +533,20 @@ class Linux {
       commonPrint.log(
         'waiting for the helper service to start with the system',
       );
-      if (await _waitForHelperService(timeout: const Duration(seconds: 30))) {
+      if (await waitForHelperService(timeout: const Duration(seconds: 30))) {
         commonPrint.log('helper service started with the system');
         return AuthorizeCode.success;
       }
     }
-    return registerHelperService(installService);
+    return registerHelperService(
+      () async => await installService()
+          ? HelperInstallResult.launched
+          : HelperInstallResult.failed,
+    );
   }
 
   Future<bool> _isHelperStillStarting() async {
-    if (!File(helperUnitPath).existsSync() ||
+    if (!system.helperServiceInstalled ||
         FileSystemEntity.typeSync(helperSocketPath) !=
             FileSystemEntityType.notFound) {
       return false;
@@ -485,79 +583,6 @@ class MacOS implements SystemDnsPort {
     return _instance!;
   }
 
-  @visibleForTesting
-  static String? parseDefaultInterface(String routeOutput) {
-    final deviceLine = routeOutput
-        .split('\n')
-        .firstWhere((s) => s.contains('interface:'), orElse: () => '');
-    final lineSplits = deviceLine.trim().split(' ');
-    if (lineSplits.length != 2) {
-      return null;
-    }
-    return lineSplits[1];
-  }
-
-  @visibleForTesting
-  static String? parseServiceName(String serviceOrderOutput, String device) {
-    final currentService = serviceOrderOutput
-        .split('\n\n')
-        .firstWhere((s) => s.contains('Device: $device'), orElse: () => '');
-    if (currentService.isEmpty) {
-      return null;
-    }
-    final nameLine = currentService
-        .split('\n')
-        .firstWhere(
-          (line) => RegExp(r'^\(\d+\).*').hasMatch(line),
-          orElse: () => '',
-        );
-    final name = RegExp(r'^\(\d+\)\s+(.+)$')
-        .firstMatch(nameLine.trim())
-        ?.group(1)
-        ?.trim();
-    if (name == null || name.isEmpty) {
-      return null;
-    }
-    return name;
-  }
-
-  @visibleForTesting
-  static List<String> parseDnsServers(String getDnsServersOutput) {
-    final output = getDnsServersOutput.trim();
-    if (output.startsWith("There aren't any DNS Servers set on")) {
-      return [];
-    }
-    return output.split('\n');
-  }
-
-  @override
-  Future<String?> resolveDefaultService() async {
-    final result = await _run('route', ['-n', 'get', 'default']);
-    if (result == null) {
-      return null;
-    }
-    final device = parseDefaultInterface(result.stdout.toString());
-    if (device == null) {
-      return null;
-    }
-    final serviceResult = await _run('networksetup', [
-      '-listnetworkserviceorder',
-    ]);
-    if (serviceResult == null) {
-      return null;
-    }
-    return parseServiceName(serviceResult.stdout.toString(), device);
-  }
-
-  @override
-  Future<List<String>?> readDnsServers(String service) async {
-    final result = await _run('networksetup', ['-getdnsservers', service]);
-    if (result == null) {
-      return null;
-    }
-    return parseDnsServers(result.stdout.toString());
-  }
-
   @override
   Future<bool> writeDnsServers(String service, List<String> servers) async {
     final result = await _run('networksetup', [
@@ -565,22 +590,18 @@ class MacOS implements SystemDnsPort {
       service,
       if (servers.isEmpty) 'Empty',
       if (servers.isNotEmpty) ...servers,
-    ], logLevel: LogLevel.error);
+    ]);
     return result != null;
   }
 
-  Future<ProcessResult?> _run(
-    String executable,
-    List<String> arguments, {
-    LogLevel logLevel = LogLevel.warning,
-  }) async {
+  Future<ProcessResult?> _run(String executable, List<String> arguments) async {
     final label = '$executable ${arguments.first}';
     try {
       final result = await runProcess(executable, arguments);
       if (result.exitCode != 0) {
         commonPrint.log(
           '$label exited with ${result.exitCode}: ${result.stderr.toString().trim()}',
-          logLevel: logLevel,
+          logLevel: LogLevel.error,
         );
         return null;
       }
@@ -588,7 +609,7 @@ class MacOS implements SystemDnsPort {
     } catch (error) {
       commonPrint.log(
         '$label failed: ${compactError(error)}',
-        logLevel: logLevel,
+        logLevel: LogLevel.error,
       );
       return null;
     }

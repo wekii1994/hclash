@@ -26,6 +26,7 @@ Widget _list(int rows) {
           TestRow(
             title: Text('row $index'),
             minTileHeight: _rowHeight,
+            minVerticalPadding: 0,
             onTap: () {},
           ),
       ],
@@ -498,9 +499,9 @@ void main() {
       tester,
       (_) => NestedPagedSheet(
         builder: (context) => page(
-          onNext: () =>
-              Navigator.of(context)
-                  .push(PagedSheetRoute(builder: (_) => _list(3))),
+          onNext: () => Navigator.of(
+            context,
+          ).push(PagedSheetRoute(builder: (_) => _list(3))),
         ),
       ),
       props: nestedPagedSheetProps,
@@ -537,9 +538,9 @@ void main() {
               TestRow(
                 title: const Text('next'),
                 minTileHeight: _rowHeight,
-                onTap: () =>
-                    Navigator.of(context)
-                        .push(PagedSheetRoute(builder: (_) => _list(3))),
+                onTap: () => Navigator.of(
+                  context,
+                ).push(PagedSheetRoute(builder: (_) => _list(3))),
               ),
             ],
           ),
@@ -681,9 +682,9 @@ void main() {
         (_) => NestedPagedSheet(
           builder: (context) => page(
             'a',
-            onNext: () =>
-                Navigator.of(context)
-                    .push(PagedSheetRoute(builder: (_) => page('b'))),
+            onNext: () => Navigator.of(
+              context,
+            ).push(PagedSheetRoute(builder: (_) => page('b'))),
           ),
           onDismiss: dismissals.add,
         ),

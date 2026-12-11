@@ -31,11 +31,7 @@ class BackupAction extends _$BackupAction {
           stagingDirPath: stagingDirPath,
         ));
       } on BackupException catch (e) {
-        throw MessageException(switch (e.failure) {
-          BackupFailure.invalid => currentAppLocalizations.invalidBackupFile,
-          BackupFailure.newerVersion =>
-            currentAppLocalizations.backupFromNewerVersion,
-        });
+        throw _backupError(e);
       }
       await applyRestore(data, option, stagingDirPath: stagingDirPath);
       return true;
@@ -61,6 +57,19 @@ class BackupAction extends _$BackupAction {
     await Directory(join(homeDirPath, 'restore')).safeDelete(recursive: true);
   }
 
+  MessageException _backupError(BackupException error) {
+    return MessageException(switch (error.failure) {
+      BackupFailure.invalid => currentAppLocalizations.invalidBackupFile,
+      BackupFailure.newerVersion =>
+        currentAppLocalizations.backupFromNewerVersion,
+      BackupFailure.tooManyEntries =>
+        currentAppLocalizations.backupTooManyFiles(maxBackupEntries),
+      BackupFailure.tooLarge => currentAppLocalizations.backupTooLarge(
+        maxBackupExtractedBytes ~/ (1024 * 1024),
+      ),
+    });
+  }
+
   Future<String> _createArchive(String workDir) async {
     final databaseSnapshotPath = join(workDir, backupDatabaseName);
     await database.customStatement('VACUUM INTO ?', [databaseSnapshotPath]);
@@ -70,21 +79,29 @@ class BackupAction extends _$BackupAction {
       database.clashProvidersDao.query().get(),
       database.mitmModulesDao.query().get(),
     ).wait;
-    final configMap = ref.read(configProvider).toJson();
+    final configMap = ref
+        .read(configProvider)
+        .copyWith
+        .tailscale(authKey: '')
+        .toJson();
     configMap['version'] = await preferences.getVersion();
     final archivePath = join(workDir, 'backup.zip');
-    await backupTask((
-      archivePath: archivePath,
-      configMap: configMap,
-      databaseSnapshotPath: databaseSnapshotPath,
-      homeDirPath: await appPath.homeDirPath,
-      entries: BackupEntries.of(
-        profileIds: profileIds,
-        scriptIds: scriptIds,
-        providers: providers,
-        mitmModules: mitmModules,
-      ),
-    ));
+    try {
+      await backupTask((
+        archivePath: archivePath,
+        configMap: configMap,
+        databaseSnapshotPath: databaseSnapshotPath,
+        homeDirPath: await appPath.homeDirPath,
+        entries: BackupEntries.of(
+          profileIds: profileIds,
+          scriptIds: scriptIds,
+          providers: providers,
+          mitmModules: mitmModules,
+        ),
+      ));
+    } on BackupException catch (e) {
+      throw _backupError(e);
+    }
     return archivePath;
   }
 
@@ -136,16 +153,24 @@ class BackupAction extends _$BackupAction {
       ref,
       config.copyWith(
         davProps: config.davProps ?? ref.read(davSettingProvider),
+        // A backup carries no auth key; the one entered here stays.
+        tailscale: config.tailscale.copyWith(
+          authKey: ref.read(tailscaleSettingProvider).authKey,
+        ),
         vpnProps: config.vpnProps.copyWith(
           accessControlProps: accessControlProps,
         ),
       ),
     );
+    if (unusableMixedPort(configMap?['patchClashConfig']) case final value?) {
+      dialogs.showMixedPortReset(value, config.patchClashConfig.mixedPort);
+    }
     await _restoreMitmModules();
   }
 
   Future<void> _restoreMitmModules() async {
     final action = ref.read(mitmModulesActionProvider.notifier);
+    await action.recheckConsent();
     await action.clean();
     if (ref.mounted) {
       unawaited(action.autoUpdate());
@@ -165,8 +190,9 @@ class BackupAction extends _$BackupAction {
       for (final MapEntry(key: entry, value: replaced) in copied.entries) {
         final target = BackupEntries.resolve(homeDirPath, entry);
         if (replaced) {
-          await File(BackupEntries.resolve(replacedDirPath, entry))
-              .safeCopy(target);
+          await File(
+            BackupEntries.resolve(replacedDirPath, entry),
+          ).safeCopy(target);
         } else {
           await File(target).safeDelete();
         }
