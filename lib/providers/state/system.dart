@@ -237,6 +237,66 @@ HotKeyAction getHotKeyAction(Ref ref, HotAction hotAction) {
   );
 }
 
+const _strongPrimaryKeywords = [
+  '节点选择',
+  '选择节点',
+  '默认代理',
+  '代理模式',
+  '科学上网',
+  'proxy',
+  'proxies',
+  'default',
+  'select',
+  '🚀',
+  '🔰',
+];
+
+const _broadPrimaryKeywords = ['全球', '代理', '节点', '主'];
+
+const _excludeKeywords = [
+  '手动',
+  'manual',
+  '奈飞',
+  'netflix',
+  'bili',
+  '哔哩',
+  'openai',
+  'chatgpt',
+  'telegram',
+  '电报',
+  'youtube',
+  '油管',
+  'spotify',
+  'disney',
+  'steam',
+  'game',
+  '游戏',
+  'apple',
+  '微软',
+  'microsoft',
+  '漏网之鱼',
+  '直连',
+  '拒绝',
+  '香港',
+  '台湾',
+  '日本',
+  '新加坡',
+  '美国',
+  '韩国',
+  '英国',
+  '德国',
+  '狮城',
+  'hk',
+  'tw',
+  'jp',
+  'sg',
+  'us',
+  'kr',
+];
+
+bool _isExcludedPrimaryGroup(String lowerName) =>
+    _excludeKeywords.any((k) => lowerName.contains(k));
+
 Group? _findPrimaryGroup(
   List<Group> groups,
   Mode mode, {
@@ -270,73 +330,12 @@ Group? _findPrimaryGroup(
   }
   final rootGroups =
       searchPool.where((g) => !referencedGroupNames.contains(g.name)).toList();
-
   final candidatePool = rootGroups.isNotEmpty ? rootGroups : searchPool;
 
-  const strongPrimaryKeywords = [
-    '节点选择',
-    '选择节点',
-    '默认代理',
-    '代理模式',
-    '科学上网',
-    'proxy',
-    'proxies',
-    'default',
-    'select',
-    '🚀',
-    '🔰',
-  ];
-
-  const broadPrimaryKeywords = ['全球', '代理', '节点', '主'];
-
-  const excludeKeywords = [
-    '手动',
-    'manual',
-    '奈飞',
-    'netflix',
-    'bili',
-    '哔哩',
-    'openai',
-    'chatgpt',
-    'telegram',
-    '电报',
-    'youtube',
-    '油管',
-    'spotify',
-    'disney',
-    'steam',
-    'game',
-    '游戏',
-    'apple',
-    '微软',
-    'microsoft',
-    '漏网之鱼',
-    '直连',
-    '拒绝',
-    '香港',
-    '台湾',
-    '日本',
-    '新加坡',
-    '美国',
-    '韩国',
-    '英国',
-    '德国',
-    '狮城',
-    'hk',
-    'tw',
-    'jp',
-    'sg',
-    'us',
-    'kr',
-  ];
-
-  bool isExcluded(String lowerName) =>
-      excludeKeywords.any((k) => lowerName.contains(k));
-
-  for (final keyword in strongPrimaryKeywords) {
+  for (final keyword in _strongPrimaryKeywords) {
     for (final group in candidatePool) {
       final lowerName = group.name.toLowerCase();
-      if (!isExcluded(lowerName) && lowerName.contains(keyword)) {
+      if (!_isExcludedPrimaryGroup(lowerName) && lowerName.contains(keyword)) {
         return group;
       }
     }
@@ -350,10 +349,10 @@ Group? _findPrimaryGroup(
     return rootWithSub.first;
   }
 
-  for (final keyword in broadPrimaryKeywords) {
+  for (final keyword in _broadPrimaryKeywords) {
     for (final group in candidatePool) {
       final lowerName = group.name.toLowerCase();
-      if (!isExcluded(lowerName) && lowerName.contains(keyword)) {
+      if (!_isExcludedPrimaryGroup(lowerName) && lowerName.contains(keyword)) {
         return group;
       }
     }
