@@ -1,11 +1,14 @@
+import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/dashboard/edit.dart';
 import 'package:fl_clash/views/dashboard/flow.dart';
 import 'package:fl_clash/views/dashboard/grid.dart';
 import 'package:fl_clash/views/dashboard/slot_sheet.dart';
+import 'package:fl_clash/views/dashboard/status_settings.dart';
 import 'package:fl_clash/views/dashboard/widgets/widgets.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/gestures.dart';
@@ -63,6 +66,12 @@ void main() {
       ),
     );
     await tester.pump();
+  }
+
+  Future<void> resize(WidgetTester tester, Size size) async {
+    tester.view.physicalSize = size;
+    container.read(viewSizeProvider.notifier).value = size;
+    await settle(tester);
   }
 
   Future<void> edit(WidgetTester tester) async {
@@ -129,18 +138,24 @@ void main() {
   testWidgets('a badge keeps a 44 dp target and a row adds from its label', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
     await pumpEditor(tester);
 
+    final badge = find.ancestor(
+      of: find.byTooltip('Remove Network speed'),
+      matching: find.byType(DashboardEditBadge),
+    );
+    expect(tester.getSize(badge), const Size.square(DashboardEditBadge.size));
     expect(
-      tester.getSize(
-        find
-            .ancestor(
-              of: find.byTooltip('Remove Network speed'),
-              matching: find.byType(SizedBox),
-            )
-            .first,
-      ),
+      tester.getSize(find.byTooltip('Remove Network speed')),
+      const Size.square(DashboardEditBadge.size),
+    );
+    expect(
+      tester
+          .getSemantics(find.bySemanticsLabel('Remove Network speed'))
+          .rect
+          .size,
       const Size.square(DashboardEditBadge.size),
     );
 
@@ -154,7 +169,189 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(addRow('Memory info'), findsNothing);
+
+    await tester.tapAt(tester.getRect(badge).bottomLeft + const Offset(3, -3));
+    await tester.pump();
+
+    expect(saved(), isNot(contains(DashboardWidget.networkSpeed)));
     expect(tester.takeException(), isNull);
+    semantics.dispose();
+
+    await teardown(tester);
+  });
+
+  Finder badgesOf(Glyph glyph) => find.byWidgetPredicate(
+    (widget) => widget is DashboardEditBadge && widget.glyph == glyph,
+  );
+
+  Rect discOf(WidgetTester tester, Finder badge) => tester.getRect(
+    find.descendant(of: badge, matching: find.byType(PressSurface)),
+  );
+
+  void expectHung(WidgetTester tester, Finder badge, Finder card) {
+    const out = 6.0;
+    expect(
+      discOf(tester, badge).topRight,
+      offsetMoreOrLessEquals(
+        tester.getRect(card).topRight + const Offset(out, -out),
+      ),
+    );
+  }
+
+  // On the disc, past both edges of the card it hangs from.
+  Offset outside(WidgetTester tester, Finder badge) =>
+      discOf(tester, badge).center + const Offset(9, -9);
+
+  // Without the sway, a card stands exactly where it is laid out.
+  void standStill(WidgetTester tester) {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  }
+
+  for (final (layout, platform, size) in const [
+    ('a phone', SupportPlatform.Android, Size(412, 1400)),
+    ('two columns', SupportPlatform.MacOS, Size(800, 1000)),
+  ]) {
+    testWidgets('on $layout the badges hang past their cards, which stay put, '
+        'and take a tap out there', (tester) async {
+      standStill(tester);
+      seed(const [DashboardWidget.currentOutbound, DashboardWidget.profiles]);
+      await pumpDashboard(tester, platform: platform, size: size);
+      final status = find.byType(StatusCard);
+      final profiles = find.byType(ProfilesCard);
+      final before = (tester.getRect(status), tester.getRect(profiles));
+
+      await edit(tester);
+
+      expect((tester.getRect(status), tester.getRect(profiles)), before);
+      final settings = find.byType(StatusSettingsBadge);
+      final remove = badgesOf(AppGlyphs.remove);
+      expectHung(tester, settings, status);
+      expectHung(tester, remove, profiles);
+
+      await tester.tapAt(outside(tester, remove));
+      await settle(tester);
+
+      expect(saved(), [DashboardWidget.currentOutbound]);
+      expect(tester.takeException(), isNull);
+
+      await teardown(tester);
+    });
+  }
+
+  testWidgets('the cards of a phone keep the margins and the spacing the '
+      'badges hang into', (tester) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.profiles]);
+    await pumpDashboard(tester);
+
+    final status = tester.getRect(find.byType(StatusCard));
+    final profiles = tester.getRect(find.byType(ProfilesCard));
+    expect((status.left, status.right), (16, 412 - 16));
+    expect(
+      profiles.top - status.bottom,
+      cardSpacingOf(tester.element(find.byType(StatusCard)), ViewMode.mobile),
+    );
+
+    await teardown(tester);
+  });
+
+  testWidgets('wide memory edit discs leave an 8 dp gap', (tester) async {
+    await pumpEditor(
+      tester,
+      platform: SupportPlatform.MacOS,
+      size: const Size(1220, 900),
+    );
+    final settings = find.byTooltip('Memory card settings');
+    final replace = find.byTooltip('Replace Memory info');
+    final left = discOf(tester, settings);
+    final right = discOf(tester, replace);
+    expectHung(tester, replace, find.byType(MemoryInfo));
+    expect(left.size, const Size.square(26));
+    expect(right.size, left.size);
+    expect(left.top, right.top);
+    expect(right.left - left.right, 8);
+    for (final badge in [settings, replace]) {
+      expect(tester.getSize(badge), const Size.square(44));
+    }
+    expect(tester.getRect(settings).overlaps(tester.getRect(replace)), isFalse);
+    await teardown(tester);
+  });
+
+  testWidgets(
+    'the facing edges of the wide memory discs open their own sheets',
+    (tester) async {
+      await pumpEditor(
+        tester,
+        platform: SupportPlatform.MacOS,
+        size: const Size(1220, 900),
+      );
+      final end =
+          tester.getTopRight(find.byType(MemoryInfo)) + const Offset(6, 7);
+      await tester.tapAt(end - const Offset(34.5, 0));
+      await settle(tester);
+      final preview = find.byType(MemoryStylePreview);
+      expect(preview, findsNWidgets(2));
+      Navigator.of(tester.element(preview.first)).pop();
+      await settle(tester);
+      await tester.tapAt(end - const Offset(25.5, 0));
+      await settle(tester);
+      expect(find.byType(DashboardSlotSheet), findsOneWidget);
+      await teardown(tester);
+    },
+  );
+
+  testWidgets('on the wide grid the badges hang past their cards and take a '
+      'tap out there', (tester) async {
+    standStill(tester);
+    await pumpEditor(
+      tester,
+      platform: SupportPlatform.MacOS,
+      size: const Size(1220, 900),
+    );
+
+    final settings = find.byType(StatusSettingsBadge);
+    expectHung(tester, settings, find.byType(StatusCard));
+    expectHung(
+      tester,
+      badgesOf(AppGlyphs.swap).first,
+      find.byType(IntranetIpCard),
+    );
+
+    await tester.tapAt(outside(tester, settings));
+    await settle(tester);
+
+    expect(find.byType(StatusSettingsSheet), findsOneWidget);
+
+    await teardown(tester);
+  });
+
+  testWidgets('removes a card and adds it back with motion reduced', (
+    tester,
+  ) async {
+    standStill(tester);
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(tester);
+
+    await tester.tap(find.byTooltip('Remove Network speed'));
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(saved(), [DashboardWidget.currentOutbound]);
+    expect(find.byType(NetworkSpeedCard), findsNothing);
+
+    await tester.tap(
+      find.descendant(
+        of: addRow('Network speed'),
+        matching: find.text('Network speed'),
+      ),
+    );
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(saved(), contains(DashboardWidget.networkSpeed));
+    expect(find.byType(NetworkSpeedCard), findsOneWidget);
+    expect(addRow('Network speed'), findsNothing);
 
     await teardown(tester);
   });
@@ -253,6 +450,24 @@ void main() {
     await tester.tap(rowOf(second));
     await tester.pump();
     expect(saved(), contains(second));
+
+    await teardown(tester);
+  });
+
+  testWidgets('leaving the edit while a card goes out takes the card with it', (
+    tester,
+  ) async {
+    seed(const [DashboardWidget.currentOutbound, DashboardWidget.networkSpeed]);
+    await pumpEditor(tester);
+
+    await tester.tap(find.byTooltip('Remove Network speed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byTooltip('Done'));
+    await settle(tester);
+
+    expect(saved(), const [DashboardWidget.currentOutbound]);
+    expect(find.byType(NetworkSpeedCard), findsNothing);
 
     await teardown(tester);
   });
@@ -661,6 +876,7 @@ void main() {
 
     expect(find.byType(DashboardEditSway), findsNothing);
     expect(find.byTooltip('Replace Profile'), findsOneWidget);
+    expect(find.byType(MemorySettingsBadge), findsNothing);
 
     await teardown(tester);
   });
@@ -672,15 +888,9 @@ void main() {
     await pumpEditor(tester);
     expect(find.byType(DashboardEditSway), findsWidgets);
 
-    Future<void> resize(Size size) async {
-      tester.view.physicalSize = size;
-      container.read(viewSizeProvider.notifier).value = size;
-      await settle(tester);
-    }
-
-    await resize(const Size(915, 412));
+    await resize(tester, const Size(915, 412));
     expect(find.byType(DashboardEditSway), findsNothing);
-    await resize(const Size(412, 1400));
+    await resize(tester, const Size(412, 1400));
     expect(find.byType(DashboardEditSway), findsNothing);
     expect(find.byTooltip('Edit'), findsOneWidget);
 
@@ -878,6 +1088,172 @@ void main() {
 
     await teardown(tester);
   });
+
+  testWidgets('the settings preview outlives the memory card on resize', (
+    tester,
+  ) async {
+    const wide = Size(1220, 900);
+    seed(const [DashboardWidget.currentOutbound]);
+    container
+        .read(appSettingProvider.notifier)
+        .update((s) => s.copyWith(trafficStatistics: false, memoryTrend: true));
+    await pumpDashboard(tester, platform: SupportPlatform.MacOS, size: wide);
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump();
+    await edit(tester);
+    await tester.tap(find.byTooltip('Memory card settings'));
+    await settle(tester);
+
+    final sheet = find.byType(SideSheet);
+    final preview = find.descendant(
+      of: sheet,
+      matching: find.byType(MemoryStylePreview),
+    );
+    final label = find.descendant(of: sheet, matching: find.text('30s ago'));
+    await resize(tester, const Size(820, 900));
+    expect(
+      tester.widget<DashboardFlow>(find.byType(DashboardFlow)).twoColumns,
+      isTrue,
+    );
+    expect(find.byType(MemoryInfo, skipOffstage: false), findsNothing);
+    expect(find.byType(MemoryDetailSheet, skipOffstage: false), findsNothing);
+    expect(preview, findsNWidgets(2));
+    expect(label, findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(hours: 2));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(label, findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(preview, findsNWidgets(2));
+    final graph = find.byWidgetPredicate(
+      (w) =>
+          w is CustomPaint &&
+          w.painter.runtimeType.toString() == '_MemoryTrend',
+    );
+    expect(
+      tester.renderObject(find.descendant(of: sheet, matching: graph)),
+      paints
+        ..path()
+        ..circle(),
+    );
+    expect(label, findsOneWidget);
+
+    Navigator.of(tester.element(sheet)).pop();
+    await settle(tester);
+    expect(sheet, findsNothing);
+    await resize(tester, wide);
+    expect(find.byType(MemoryInfo), findsOneWidget);
+    expect(
+      tester.renderObject(graph),
+      paints
+        ..path()
+        ..circle(),
+    );
+    await teardown(tester);
+  });
+
+  for (final width in [620.0, 800.0, 1220.0]) {
+    testWidgets('desktop memory settings keep the edit action at $width', (
+      tester,
+    ) async {
+      seed(const [DashboardWidget.currentOutbound, DashboardWidget.memoryInfo]);
+      await pumpEditor(
+        tester,
+        platform: SupportPlatform.MacOS,
+        size: Size(width, 1100),
+      );
+      final settings = find.byTooltip('Memory card settings');
+      final action = find.byTooltip(
+        width >= 860 ? 'Replace Memory info' : 'Remove Memory info',
+      );
+      expect(
+        tester.getRect(settings).overlaps(tester.getRect(action)),
+        isFalse,
+      );
+      await tester.tap(settings);
+      await settle(tester);
+      expect(find.byType(MemoryStylePreview), findsNWidgets(2));
+      expect(find.byType(MemoryInfo), findsOneWidget);
+      expect(container.read(appSettingProvider).memoryTrend, isFalse);
+      await tester.tap(find.bySemanticsLabel('Trend'));
+      await settle(tester);
+      expect(container.read(appSettingProvider).memoryTrend, isTrue);
+      await tester.tap(find.bySemanticsLabel('Breakdown'));
+      await settle(tester);
+      expect(container.read(appSettingProvider).memoryTrend, isFalse);
+      await teardown(tester);
+    });
+  }
+
+  for (final (width, editor, detail) in [
+    (820.0, 360.0, 360.0),
+    (1200.0, 400.0, 480.0),
+    (1440.0, 400.0, 560.0),
+  ]) {
+    testWidgets('only desktop card editors narrow at $width', (tester) async {
+      seed(const [DashboardWidget.currentOutbound, DashboardWidget.memoryInfo]);
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(trafficStatistics: false));
+      await pumpDashboard(
+        tester,
+        platform: SupportPlatform.MacOS,
+        size: Size(width, 840),
+      );
+
+      Future<void> check(
+        Finder trigger,
+        double expected,
+        Finder content, {
+        bool settings = false,
+      }) async {
+        await tester.tap(trigger);
+        await settle(tester);
+        final sheet = find.byType(SideSheet);
+        expect(
+          tester.getRect(sheet),
+          Rect.fromLTWH(width - expected, 0, expected, 840),
+        );
+        expect(find.descendant(of: sheet, matching: content), findsOneWidget);
+        if (settings) {
+          expect(
+            find.descendant(of: sheet, matching: find.byType(SelectionBadge)),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(content);
+          await settle(tester);
+          expect(content.hitTestable(), findsOneWidget);
+        }
+        Navigator.of(tester.element(sheet)).pop();
+        await settle(tester);
+      }
+
+      await check(find.byType(MemoryInfo), detail, find.text('Memory info'));
+      await edit(tester);
+      await check(
+        find.byType(StatusSettingsBadge),
+        editor,
+        find.bySemanticsLabel('Bloom'),
+        settings: true,
+      );
+      await check(
+        find.byType(MemorySettingsBadge),
+        editor,
+        find.bySemanticsLabel('Trend'),
+        settings: true,
+      );
+      if (width >= 860) {
+        await check(
+          find.byTooltip('Replace Memory info'),
+          editor,
+          find.byType(DashboardSlotSheet),
+        );
+      }
+      await teardown(tester);
+    });
+  }
 
   testWidgets('the wide grid swaps a cell for a card it does not show', (
     tester,

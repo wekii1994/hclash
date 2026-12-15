@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/mitm_network.dart';
+import 'package:fl_clash/core/desktop/privilege.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
@@ -189,6 +190,7 @@ class InterfaceNameItem extends ConsumerWidget {
     return ConfigTextItem(
       title: (l) => l.interfaceName,
       maxLength: TextInputLimits.name,
+      keyboardType: TextInputType.url,
       selector: patchClashConfigProvider.select((state) => state.interfaceName),
       onChanged: _tunWriter(
         (state, value) => state.copyWith(interfaceName: value.trim()),

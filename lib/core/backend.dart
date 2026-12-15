@@ -27,13 +27,5 @@ abstract class CoreBackend {
 
   Future<CoreLifecycleResult> restart();
 
-  Future<CoreLifecycleResult> stop();
-
   Future<CoreLifecycleResult> close();
-}
-
-abstract interface class ListenerBackend {
-  Future<void> startListener();
-
-  Future<void> stopListener();
 }

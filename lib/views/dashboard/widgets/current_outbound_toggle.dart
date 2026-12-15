@@ -53,9 +53,12 @@ class _StartPressState extends ConsumerState<_StartPress> {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
+    final requested =
+        ref.watch(androidServiceViewProvider.select((s) => s.last?.wanted)) ??
+        widget.running;
     final tooltip = widget.suspended
         ? appLocalizations.suspended
-        : widget.running
+        : requested
         ? appLocalizations.stop
         : appLocalizations.start;
     return Tooltip(
@@ -259,6 +262,8 @@ class BloomStartToggle extends StatefulWidget {
 
   static const overhang = (_BloomPainter.cookieSize - 1) / 2;
 
+  static const closedShare = 0.92;
+
   final double size;
   final bool running;
   final bool suspended;
@@ -362,8 +367,6 @@ class _BloomPainter extends CustomPainter {
   static const cookieSize = 1.1;
   static const _discSize = 0.66;
 
-  static const _closedSize = 0.92;
-
   static const _discShadow = Color(0x29000000);
   static const _discShadowOffset = Offset(0, 2);
   static const _discShadowSigma = 3.0;
@@ -378,7 +381,9 @@ class _BloomPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final path = _morphPath(cookie);
-    final extent = size.width * lerpDouble(_closedSize, cookieSize, cookie)!;
+    final extent =
+        size.width *
+        lerpDouble(BloomStartToggle.closedShare, cookieSize, cookie)!;
     canvas
       ..save()
       ..translate(center.dx, center.dy)

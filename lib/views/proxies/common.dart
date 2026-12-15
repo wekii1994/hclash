@@ -7,6 +7,14 @@ import 'package:prism_ui/typography.dart';
 
 const proxyGridSpacing = 8.0;
 
+int getGroupColumns(ViewMode mode, double width, double gap) {
+  const minWidth = 360.0;
+  const maxColumns = 3;
+  return mode == ViewMode.mobile
+      ? 1
+      : ((width + gap) / (minWidth + gap)).floor().clamp(1, maxColumns);
+}
+
 double get listHeaderHeight {
   final measure = globalState.measure;
   return 20 +
@@ -36,23 +44,19 @@ double getItemHeight(ProxyCardType proxyCardType) {
 double getRowExtent(ProxyCardType proxyCardType) =>
     getItemHeight(proxyCardType) + proxyGridSpacing;
 
-class GroupOffsets {
-  const GroupOffsets(this.groups, this.offsets);
-
-  static const empty = GroupOffsets(<Group>[], <double>[]);
-
-  final List<Group> groups;
-  final List<double> offsets;
-
-  bool get isEmpty => offsets.isEmpty;
-
-  double offsetOf(String groupName) {
-    final index = groups.indexWhere((group) => group.name == groupName);
-    if (index < 0 || index >= offsets.length) {
-      return 0;
-    }
-    return offsets[index];
+double groupOffset({
+  required List<Group> groups,
+  required String groupName,
+  required int groupColumns,
+  required double Function(Group) extentOf,
+}) {
+  final target = groups.indexWhere((group) => group.name == groupName);
+  if (target < groupColumns) return 0;
+  var offset = 0.0;
+  for (var i = target % groupColumns; i < target; i += groupColumns) {
+    offset += extentOf(groups[i]);
   }
+  return offset;
 }
 
 double? selectedRowOffset({

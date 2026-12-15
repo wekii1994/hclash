@@ -265,6 +265,89 @@ void main() {
   });
 
   group('CustomProxiesView form controls', () {
+    testWidgets('the keyboard corrects and learns the node name only', (
+      tester,
+    ) async {
+      await _pumpView(
+        tester,
+        initial: const [
+          CustomProxy(
+            id: 1,
+            definition: {
+              'name': 'VLESS-Node',
+              'type': 'vless',
+              'server': 'vless.example.com',
+              'port': 443,
+              'uuid': '00000000-0000-0000-0000-000000000000',
+            },
+          ),
+        ],
+        size: const Size(600, 1000),
+      );
+      await tester.tap(find.text('VLESS-Node'));
+      await tester.pumpAndSettle();
+
+      final l10n = currentAppLocalizations;
+      for (final (title, helped) in [
+        (l10n.name, true),
+        (l10n.server, false),
+        (l10n.port, false),
+        ('UUID', false),
+      ]) {
+        final field = tester.widget<EditableText>(
+          find.descendant(
+            of: find.widgetWithText(FormRow, title),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(field.autocorrect, helped, reason: title);
+        expect(field.enableIMEPersonalizedLearning, helped, reason: title);
+        expect(field.obscureText, isFalse, reason: title);
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('a revealed secret still keeps the keyboard from learning', (
+      tester,
+    ) async {
+      await _pumpView(
+        tester,
+        initial: const [
+          CustomProxy(
+            id: 1,
+            definition: {
+              'name': 'WG-Node',
+              'type': 'wireguard',
+              'server': 'wg.example.com',
+              'port': 51820,
+              'private-key': 'my-private-key',
+            },
+          ),
+        ],
+        size: const Size(600, 1000),
+      );
+      final l10n = currentAppLocalizations;
+      await tester.tap(find.text('WG-Node'));
+      await tester.pumpAndSettle();
+
+      final row = find.widgetWithText(FormRow, l10n.privateKey);
+      await tester.tap(
+        find.descendant(of: row, matching: find.byTooltip(l10n.showPassword)),
+      );
+      await tester.pump();
+
+      final field = tester.widget<EditableText>(
+        find.descendant(of: row, matching: find.byType(EditableText)),
+      );
+      expect(field.obscureText, isFalse);
+      expect(field.autocorrect, isFalse);
+      expect(field.enableSuggestions, isFalse);
+      expect(field.enableIMEPersonalizedLearning, isFalse);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets(
       'secret field toggles obscureText and options can be added and removed',
       (tester) async {
@@ -337,6 +420,51 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+    testWidgets('removing WebSocket headers keeps the separate Host', (
+      tester,
+    ) async {
+      final proxies = await _pumpView(
+        tester,
+        initial: const [
+          CustomProxy(
+            id: 1,
+            definition: {
+              'name': 'WS-Node',
+              'type': 'vless',
+              'server': 'ws.example.com',
+              'port': 443,
+              'uuid': '00000000-0000-0000-0000-000000000000',
+              'network': 'ws',
+              'ws-opts': {
+                'headers': {'Host': 'h.test', 'X': 'v'},
+              },
+            },
+          ),
+        ],
+        size: const Size(600, 1200),
+      );
+      final l10n = currentAppLocalizations;
+      await tester.tap(find.text('WS-Node'));
+      await tester.pumpAndSettle();
+      final headers = find.widgetWithText(
+        FormRow,
+        l10n.transportHeaders('WebSocket'),
+      );
+      await tester.ensureVisible(headers);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: headers, matching: find.byType(EntryButton)),
+      );
+      await tester.pumpAndSettle();
+      expect(headers, findsNothing);
+      await tester.tap(find.byTooltip(l10n.save));
+      await tester.pumpAndSettle();
+
+      expect(proxies.saved.single.definition['ws-opts'], {
+        'headers': {'Host': 'h.test'},
+      });
+    });
 
     testWidgets('list field sub-editor adds and deletes values', (
       tester,

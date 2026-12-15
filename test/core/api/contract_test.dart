@@ -10,8 +10,8 @@ import 'schema_core.dart';
 
 /// Methods of the schema this app never calls: the Kotlin service owns the
 /// first three, the next four serve the views of a dashboard on the external
-/// controller, and the app follows `proxy.watch` rather than ask for
-/// `proxy.groups`.
+/// controller, the app follows `proxy.watch` rather than ask for
+/// `proxy.groups`, and rule sets load from their source, so none is compiled.
 const _notCalledByDart = {
   'core.setPressure',
   'tun.start',
@@ -22,6 +22,7 @@ const _notCalledByDart = {
   'provider.healthCheck',
   'proxy.states',
   'proxy.groups',
+  'ruleSet.compile',
 };
 
 typedef _Call = Future<Object?> Function(CoreApi api);
@@ -35,7 +36,11 @@ final Map<String, _Call> _calls = {
   'core.hello': (api) => (api as RpcCoreApi).client.ready(),
   'core.init': (api) => api.init(home: '/home', sdkInt: 34),
   'core.releaseMemory': (api) => api.releaseMemory(),
-  'core.stats': (api) => api.stats(),
+  'core.stats': (api) async {
+    await api.stats();
+    await api.stats(view: StatsView.summary);
+    return api.stats(view: StatsView.detail);
+  },
   'core.capabilities': (api) => api.capabilities(),
   'core.lastWarnings': (api) => api.lastWarnings(),
   'debug.crash': (api) => api.debugCrash(),
@@ -45,6 +50,7 @@ final Map<String, _Call> _calls = {
   'mesh.watch': (api) => _first(api.watchTailnet()),
   'mesh.setExitNode': (api) => api.setExitNode('router'),
   'mesh.logout': (api) => api.logoutTailnet(),
+  'mesh.login': (api) => api.loginTailnet(),
   'mesh.ping': (api) =>
       api.pingPeer('100.64.0.1', timeout: const Duration(seconds: 5)),
   'engine.stop': (api) => api.stopEngine(),
@@ -78,15 +84,17 @@ final Map<String, _Call> _calls = {
       logLevel: LogLevel.info,
       ipv6: true,
       tcpConcurrent: true,
-      externalController: '127.0.0.1:9090',
-      secret: 's',
-      externalControllerCors: ControllerCorsArg(
-        allowOrigins: ['*'],
-        allowPrivateNetwork: true,
+      host: HostSettings(
+        externalController: '127.0.0.1:9090',
+        secret: 's',
+        externalControllerCors: ControllerCorsArg(
+          allowOrigins: ['*'],
+          allowPrivateNetwork: true,
+        ),
+        hostCredential: 'h:s',
       ),
       unifiedDelay: true,
       authentication: ['u:p'],
-      hostCredential: 'h:s',
       geoAutoUpdate: true,
       geoUpdateInterval: 24,
       geoxUrl: {'geoip': 'http://g'},
@@ -101,7 +109,10 @@ final Map<String, _Call> _calls = {
   'profile.outbounds': (api) => api.profileOutbounds('/p.yaml'),
   'profile.build': (api) => api.buildProfile('/p.yaml', const {'rules': []}),
   'profile.clearEffect': (api) => api.clearEffect(1),
-  'proxy.watch': (api) => _first(api.watchProxies()),
+  'proxy.watch': (api) async =>
+      (await api.watchProxies().first.timeout(const Duration(seconds: 2))
+              as ProxiesReset)
+          .groups,
   'proxy.select': (api) => api.selectProxy('g', 'p'),
   'proxy.definition': (api) => api.proxyDefinition('p'),
   'delay.test': (api) => api.testDelay('p', url: 'http://u', timeout: 1000),
@@ -120,7 +131,7 @@ final Map<String, _Call> _calls = {
   'provider.sideLoad': (api) => api.sideLoadProvider('p', 'data'),
   'ruleSet.dump': (api) => api.dumpRuleSet('/p.yaml', outputFile: '/out'),
   'rule.list': (api) => api.ruleList(),
-  'ruleSet.compile': (api) => api.compileRuleSet('r', url: 'http://u'),
+  'ruleSet.inspect': (api) => api.inspectRuleSet('r', url: 'http://u'),
   'geo.update': (api) => api.updateGeo('geoip'),
   'traffic.watch': (api) => _first(
     api.watchTraffic(intervalMs: 1000, onlyProxy: true, changesOnly: true),
@@ -148,9 +159,6 @@ final Map<String, _Call> _calls = {
       .watchEvents(delays: true, state: true)
       .first
       .timeout(const Duration(seconds: 2)),
-  'route.check': (api) => api.checkRoutes([
-    [const RouteHitDto(host: 'h', proxy: 'p', exit: 'e')],
-  ], timeout: const Duration(seconds: 5)),
   'probe.outboundIp': (api) => api.outboundIp(
     'p',
     ['http://u'],

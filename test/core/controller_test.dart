@@ -17,24 +17,12 @@ import 'package:path/path.dart' show isWithin;
 
 import '../helpers/app_paths.dart';
 import '../helpers/core_mocks.dart';
-import 'package:fl_clash/plugins/service.dart';
 
 const _options = CoreOptions(testUrl: 'http://x.com');
 
 const _applied = CoreLifecycleResult(
   revision: 1,
   outcome: CoreLifecycleOutcome.applied,
-);
-
-const _vpnOptions = VpnOptions(
-  enable: true,
-  port: 7890,
-  ipv6: false,
-  dnsHijacking: false,
-  accessControlProps: AccessControlProps(),
-  allowBypass: false,
-  systemProxy: false,
-  bypassDomain: [],
 );
 
 void main() {
@@ -55,45 +43,20 @@ void main() {
   });
 
   group('lifecycle methods', () {
-    test('start, restart, stop, and close delegate to the backend', () async {
+    test('start, restart, and close delegate to the backend', () async {
       final backend = mocks.backend;
       when(backend.start).thenAnswer((_) async => _applied);
       when(backend.restart).thenAnswer((_) async => _applied);
-      when(backend.stop).thenAnswer((_) async => _applied);
       when(backend.close).thenAnswer((_) async => _applied);
 
       expect(await controller.start(), same(_applied));
       expect(await controller.restart(), same(_applied));
-      expect(await controller.stop(), same(_applied));
       expect(await controller.close(), same(_applied));
 
       verify(backend.start).called(1);
       verify(backend.restart).called(1);
-      verify(backend.stop).called(1);
       verify(backend.close).called(1);
     });
-
-    test(
-      'a desktop backend opens its own listeners for a service command',
-      () async {
-        when(mocks.backend.startListener).thenAnswer((_) async {});
-        when(mocks.backend.stopListener).thenAnswer((_) async {});
-
-        expect(
-          (await controller.sendServiceCommand(
-            const StartService(_vpnOptions),
-          ))?.options,
-          _vpnOptions,
-        );
-        expect(
-          await controller.sendServiceCommand(const StopService()),
-          isNull,
-        );
-
-        verify(mocks.backend.startListener).called(1);
-        verify(mocks.backend.stopListener).called(1);
-      },
-    );
 
     test('crashes come from the backend', () {
       final crashes = StreamController<String>.broadcast();
@@ -715,24 +678,6 @@ void main() {
   });
 
   group('model views of the API', () {
-    test('a route check is read as the stamp and sent as its hits', () {
-      final check = routeCheckOf(
-        const RouteCheckResult(
-          stamp: RouteStampDto(epoch: 3, version: 2),
-          held: [true],
-        ),
-      );
-      final hit = routeHitDtoOf(
-        const RouteHit(host: 'example.com:443', exit: 'HK-01'),
-      );
-
-      expect(check.coreEpoch, 3);
-      expect(check.routeVersion, 2);
-      expect(check.held, [true]);
-      expect(hit.host, 'example.com:443');
-      expect(hit.exit, 'HK-01');
-    });
-
     test('getExternalProviders maps the providers', () async {
       when(() => api.providers()).thenAnswer(
         (_) async => const [

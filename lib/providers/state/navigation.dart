@@ -2,34 +2,32 @@ part of '../state.dart';
 
 @riverpod
 NavigationItemsState navigationItemsState(Ref ref) {
-  final openLogs = ref.watch(appSettingProvider).openLogs;
+  final openLogs = ref.watch(
+    appSettingProvider.select((state) => state.openLogs),
+  );
+  final trafficStatistics = ref.watch(
+    appSettingProvider.select((state) => state.trafficStatistics),
+  );
+  final isInit = ref.watch(initProvider);
   final hasProfiles = ref.watch(
     profilesProvider.select((state) => state.isNotEmpty),
   );
   final mode = ref.watch(
     patchClashConfigProvider.select((state) => state.mode),
   );
-  final groups = ref.watch(
-    groupsProvider.select(
-      (groups) => (
-        reported: groups.isNotEmpty,
-        shown: _shownGroups(mode, groups).isNotEmpty,
-      ),
-    ),
+  final hasGroups = ref.watch(
+    groupsProvider.select((groups) => _shownGroups(mode, groups).isNotEmpty),
   );
   final capturing = ref.watch(
     patchClashConfigProvider.select((state) => state.mitm.capturesHttp),
   );
-  // The core's groups arrive on a feed that can land after init ends, so the
-  // saved profiles keep the item until the first groups do.
   return NavigationItemsState(
     value:
         navigationPort?.getItems(
           openLogs: openLogs,
-          hasProxies: groups.reported
-              ? groups.shown
-              : mode != Mode.direct && hasProfiles,
+          hasProxies: isInit ? hasGroups : mode != Mode.direct && hasProfiles,
           capturing: capturing,
+          trafficStatistics: trafficStatistics,
         ) ??
         const [],
   );
@@ -50,6 +48,43 @@ NavigationItemsState currentNavigationItemsState(Ref ref) {
   );
 }
 
+@riverpod
+class StackedDestinations extends _$StackedDestinations {
+  @override
+  Set<PageLabel> build() {
+    final items = ref.watch(navigationItemsStateProvider).value;
+    final previous = stateOrNull ?? const <PageLabel>{};
+    return {
+      for (final item in items)
+        if (item.modes.contains(NavigationItemMode.desktop) &&
+            previous.contains(item.label))
+          item.label,
+    };
+  }
+
+  void setStacked(PageLabel label, bool stacked) {
+    if (state.contains(label) == stacked) return;
+    state = stacked ? {...state, label} : ({...state}..remove(label));
+  }
+}
+
+@riverpod
+NavigationItemsState homePages(Ref ref) {
+  final bar = ref.watch(currentNavigationItemsStateProvider);
+  if (!ref.watch(isMobileViewProvider)) return bar;
+  final stacked = ref.watch(stackedDestinationsProvider);
+  if (stacked.isEmpty) return bar;
+  return NavigationItemsState(
+    value: [
+      ...bar.value,
+      for (final item in ref.watch(navigationItemsStateProvider).value)
+        if (stacked.contains(item.label) &&
+            !item.modes.contains(NavigationItemMode.mobile))
+          item,
+    ],
+  );
+}
+
 PageLabel shownPageLabelOf(
   PageLabel pageLabel,
   List<NavigationItem> navigationItems,
@@ -65,7 +100,7 @@ PageLabel shownPageLabelOf(
 PageLabel shownPageLabel(Ref ref) {
   return shownPageLabelOf(
     ref.watch(currentPageLabelProvider),
-    ref.watch(currentNavigationItemsStateProvider).value,
+    ref.watch(homePagesProvider).value,
   );
 }
 

@@ -1,6 +1,7 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
+import 'package:fl_clash/models/custom_proxy_names.dart';
 import 'package:fl_clash/models/models.dart' hide FileInfo;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -223,6 +224,8 @@ class GroupUrlFieldRow extends ConsumerWidget {
       leading: leading,
       trailing: FormRowTextField(
         keyboardType: TextInputType.url,
+        autocorrect: false,
+        enableIMEPersonalizedLearning: false,
         inputFormatters: TextInputLimits.limit(TextInputLimits.url),
         initialValue: url,
         onChanged: (value) {
@@ -320,6 +323,8 @@ class GroupExpectedStatusFieldRow extends ConsumerWidget {
       leading: leading,
       trailing: FormRowTextField(
         initialValue: expectedStatus,
+        autocorrect: false,
+        enableIMEPersonalizedLearning: false,
         inputFormatters: TextInputLimits.limit(TextInputLimits.status),
         onChanged: (value) {
           ref

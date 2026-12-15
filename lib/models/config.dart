@@ -303,8 +303,9 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default(defaultDashboardSlots)
     @JsonKey(fromJson: dashboardSlotsFromJson)
     List<DashboardWidget> dashboardSlots,
-    @Default(StatusCardStyle.classic) StatusCardStyle statusCardStyle,
+    @Default(StatusCardStyle.bloom) StatusCardStyle statusCardStyle,
     @Default(true) bool statusCardExitAddress,
+    @Default(false) bool memoryTrend,
     @Default(false) bool onlyStatisticsProxy,
     @Default(true) bool trafficStatistics,
     @Default(true) bool showNotificationStopAction,
@@ -342,6 +343,7 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default([]) List<String> disabledServices,
     @Default({}) Map<String, Map<String, double>> tableColumnWidths,
     @Default(UsagePeriod.day) UsagePeriod usagePeriod,
+    @Default(RequestsViewProps()) RequestsViewProps requestsView,
   }) = _AppSettingProps;
 
   factory AppSettingProps.fromJson(Map<String, Object?> json) =>
@@ -353,6 +355,61 @@ abstract class AppSettingProps with _$AppSettingProps {
     }
     return decodeSalvaging('app settings', json, AppSettingProps.fromJson);
   }
+}
+
+@freezed
+abstract class RequestsViewProps with _$RequestsViewProps {
+  const factory RequestsViewProps({
+    @Default(RequestsSegment.connections) RequestsSegment segment,
+    @Default({}) Map<RequestsSegment, RecordFilterProps> filters,
+  }) = _RequestsViewProps;
+
+  factory RequestsViewProps.fromJson(Map<String, Object?> json) =>
+      _$RequestsViewPropsFromJson(json);
+}
+
+extension RequestsViewPropsExt on RequestsViewProps {
+  RecordFilterProps filtersOf(RequestsSegment segment) =>
+      filters[segment] ?? const RecordFilterProps();
+}
+
+@freezed
+abstract class RecordFilterProps with _$RecordFilterProps {
+  const factory RecordFilterProps({
+    /// The name in the list's own status enum; null keeps all.
+    String? status,
+    @Default(ConnectionOrder.time) ConnectionOrder order,
+    @Default([]) List<ConditionProps> conditions,
+    @Default([]) List<FacetProps> facets,
+  }) = _RecordFilterProps;
+
+  factory RecordFilterProps.fromJson(Map<String, Object?> json) =>
+      _$RecordFilterPropsFromJson(json);
+}
+
+@freezed
+abstract class ConditionProps with _$ConditionProps {
+  const factory ConditionProps({
+    /// The name in the list's own field enum.
+    required String field,
+    required String value,
+    @Default(false) bool excludes,
+    @Default(ConditionMatch.contains) ConditionMatch match,
+  }) = _ConditionProps;
+
+  factory ConditionProps.fromJson(Map<String, Object?> json) =>
+      _$ConditionPropsFromJson(json);
+}
+
+@freezed
+abstract class FacetProps with _$FacetProps {
+  const factory FacetProps({
+    required RecordFacetKind kind,
+    required String value,
+  }) = _FacetProps;
+
+  factory FacetProps.fromJson(Map<String, Object?> json) =>
+      _$FacetPropsFromJson(json);
 }
 
 @freezed
@@ -546,6 +603,7 @@ abstract class ThemeProps with _$ThemeProps {
     ColorStyle colorStyle,
     @Default(false) bool pureBlack,
     @Default(false) bool sidebarBlur,
+    @Default(false) bool filledPrefixIcons,
     @Default(LiquidGlassMode.none)
     @JsonKey(readValue: _readLiquidGlass)
     LiquidGlassMode liquidGlass,

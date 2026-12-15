@@ -216,19 +216,28 @@ Touch, measured on a 362 × 32 control whose resting selection is 116 × 28:
   1.07th power. A release chooses the segment the finger is over. A press on another segment fades that label to 0.2 and
   back with a critically damped spring of ω 13 s⁻¹. The labels are drawn twice, in the regular weight under the
   control with the lens's shape cut out and in the chosen weight inside the lens (a painter, so a screen reader and a
-  test find each label once). The track is the raised surface and the lens the `primary` thumb with `onPrimary` labels,
-  with or without Liquid Glass and with no shadow: the glass lens (the dock's `lens` pane over a `pill` track) was dark
-  and heavily shadowed on a phone, so it was taken out; a glass version should start from the lens's brightness and
-  shadow.
+  test find each label once). The track is the raised surface and the resting thumb `primary` with `onPrimary` labels.
+  With Liquid Glass on, a lifted thumb is the dock's `lens` pane without its dispersion, casting the measured shadow
+  outside itself and over its own layer, scaled to blur 3.9 and offset 9; the fill fades out and the labels turn
+  `onSurface` with the lift. On `ultra` a second pane bends the labels at the lens's rim: the dock's content pane at
+  refraction 8, dispersion 1.5 and rim blur 1, where the dock's 14, 3.6 and 2.5 smear a line of text into a blot at
+  this height. These three were fitted by eye against the simulator's drag screenshot, not measured. With Liquid Glass
+  off the lifted thumb stays solid and casts none.
 - Deliberate deviations: (1) the control is 44 tall with a 4 inset and 15 pt labels (the thumb 36 tall), where iOS is
   32, 2 and 13: the size the theme page's switchers had before they became iOS's, kept at the user's word on 12-09;
-  the lengths measured under a finger are scaled by 1.286 as above; (2) the track is the raised surface and the thumb `primary` with `onPrimary` labels, as
-  the app's own switcher was before, not iOS's measured grays, and no Liquid Glass lens or shadow (see above);
+  the lengths measured under a finger are scaled by 1.286 as above; (2) the track is the raised surface and the
+  resting thumb `primary` with `onPrimary` labels, as the app's own switcher was before, not iOS's measured grays;
   (3) the stretch is one spring on the center's speed, which reproduces the peaks (+17% and −19% at 1200 pt/s, and the
   squash on stopping) to about 5 pt of width, not iOS's two edges with different springs, so a tap's slide does not
   run 8 pt past its target and its trailing edge does not lag; (4) not measured and FlClash's own: the distance beyond
   which a slide lifts the lens (fitted on three traces), and a drag starting at the press rather than after the touch
-  slop.
+  slop; (5) the glass lens shows the track at its own lightness, where iOS's reads 226 over the track's 238 in light:
+  the shadow shows neither through the lens's center, as that read as dirt on a phone, nor at its rim, where reading it
+  drew speckles; and the thin colored arcs iOS draws along an empty lens's rim are left out, as the glass's dispersion
+  parts colors only where something lies under it, here the corners of the track's edges, which read as blotches;
+  (6) in dark the lens brightens what it shows by a third, as the dock's does, where
+  iOS's reads 27 over the track's 28. How a colored fill and its label cross-fade is FlClash's own: iOS's fill is white
+  and its labels one color.
 
 ## Tab bar layout
 
@@ -257,16 +266,12 @@ Touch, measured on a 362 × 32 control whose resting selection is 116 × 28:
   lens, a drag, a fling and the hover highlight move between the items' centers, interpolating the lens width between
   neighbours (the drag mapping on iOS was not measured), while a tap, press or hover picks the destination whose cell
   is under the pointer. Label widths are measured once per change of label, style, text scale or direction. Deliberate
-  deviations: where UIKit crowds four or five items with an overlap of 20, the dock keeps neighbours overlapping by
-  8.25, its cells sharing the span less 8.25 by the same rule, since at 20 a 375 wide English bar looked crowded. Five
-  short titles so narrow smoothly to 71.6 at 375 instead of dropping at 398; the looser 22 and 28 still follow UIKit,
-  so four long titles jump from 8.25 to 28 where they reach it (French at 378, Russian at 372). A title that does not
-  fit shrinks to 9 dp and then ellipsizes behind a tooltip; three or fewer items stay even, the bar not widening for a
-  long title; four items stop at 360 wide; five items stop at 398, the row of the widest iPhone (440), and center in a
-  wider window such as a narrow desktop one, where a bar filling the row would grow its lens with it (the standalone
-  sweep grows linearly to 480, which puts the lens near 118 at 600); the selected title keeps Medium, its color alone
-  marking it; and the bottom margin is at least the system bar's inset, since on Android that can be a three-button
-  bar.
+  deviations: a title that does not fit shrinks to 9 dp and then ellipsizes behind a tooltip; three or fewer items stay
+  even, the bar not widening for a long title; four items stop at 360 wide; five items stop at 398, the row of the
+  widest iPhone (440), and center in a wider window such as a narrow desktop one, where a bar filling the row would grow
+  its lens with it (the standalone sweep grows linearly to 480, which puts the lens near 118 at 600); the selected title
+  keeps Medium, its color alone marking it; and the bottom margin is at least the system bar's inset, since on Android
+  that can be a three-button bar.
 
 ## Top bar button inset
 
@@ -492,15 +497,34 @@ footnote 15.51), so baselines are compared, not boxes.
   `listRowVerticalPadding` 15.5 above and below its text (53 at body) and stacks two lines
   `listTwoLineRowVerticalPadding` 10 in from each edge, so a row is its padding plus its text at any text size; a row
   that drops its padding still stands a padded line tall, none under `listRowMinHeight` 44, and a side taller than the
-  text stands the row as tall. A leading glyph keeps its own size in the
-  `listLeadingSlotWidth` 24 slot, centered 12 past the inset with the text 40 past it. `ListItem` ends its chevron,
-  picker, checkbox and switch at `listInsets.trailing` by the glyph's own inset (`_chevronInset`,
-  `_OptionsValueButton.endInset`, `Checkbox.edgeInset`, `Switch.edgeInset`). `ListHeader` stands 35 (`listSectionGap`)
-  above its title and 6 below; `ListFooter` starts 6.5 below the card and hangs into the next section's gap so a titled
-  header after it lands as iOS sets it. Measured at 402×874 with SF Pro: card, one-line row height, text and icon x
-  match exactly; baselines are within 0.38 (one line), 0.12 (header), 0.28 (footer) and 0.10 (a titled header after a
-  one-line footer, 37.84); the chevron ends at 20.50, the picker at 20.44, the switch track at 19.70, the checkbox at
-  19.83.
+  text stands the row as tall. A leading widget keeps its own size, starts at the inset, and is hung out of it by
+  what it leaves bare before its visible edge. The widget declares its space once, through
+  `ListLeadingSpace.leadingFitIn`, as a `ListLeadingFit`: the bare `ink` on each side and the `titleGap` from its
+  visible right edge to the title. `ListLeadingFit.ink` takes only the ink and gives the default `listLeadingTitleGap`
+  16. A default line icon in a `ListItem` takes 14 through `ListLeadingFit.lineIcon`, a plate 12 through
+  `ListLeadingFit.badge`.
+  `ListRow` and `InfoHeader` read it with `listLeadingFitOf` and know no leading by type, so a row's leading is
+  passed as the icon itself, not wrapped; a leading that declares nothing is visible edge to edge with the default
+  gap. An `InfoHeader` over a page's lists reads the ink the same way and sets its label `infoHeaderGlyphGap` 12 past
+  its glyph, as a badge's is. A line glyph declares `listLeadingGlyphInkInset` 2.25, in 24-grid units scaled by the
+  size it is drawn at (2.0625 each side at 22); it is the median of the glyphs the app leads rows with, 24 of 30
+  between 1.8 and 2.7 and the widest 4.0. The bare space is taken off both sides, so the text starts at the leading's
+  width less twice its ink plus its gap. App icons, selection marks and dots keep 16.
+  A leading narrower than 24 no longer stands in a 24 slot, so its title starts earlier than it did (a dot 8
+  wide 8 earlier). `listLeadingSlotWidth` 24 is only the width of a column a row reserves for a mark of its own, as
+  the connection rail's, or for an app icon sized to it.
+  `ListItem` ends its chevron, picker, checkbox and switch at `listInsets.trailing` by the glyph's own inset
+  (`_chevronInset`, `_OptionsValueButton.endInset`, `Checkbox.edgeInset`, `Switch.edgeInset`).
+  `ListHeader` stands 35 (`listSectionGap`) above its title and 6 below; `ListFooter` starts 6.5 below the card and
+  hangs into the next section's gap so a titled header after it lands as iOS sets it. Measured at 402×874 with SF Pro:
+  card, one-line row height, text and icon x match exactly; baselines are within 0.38 (one line), 0.12 (header), 0.28
+  (footer) and 0.10 (a titled header after a one-line footer, 37.84); the chevron ends at 20.50, the picker at 20.44,
+  the switch track at 19.70, the checkbox at 19.83.
+- Filled prefix icons (the theme's switch, off by default): a row's plain line glyph, one with no color, fill or size
+  of its own, becomes a `GlyphBadge`, a 30 plate with a filled glyph at 20. It declares a `listBadgeTitleGap` of
+  12 through the same channel. The plate and contrasting ink come from the theme's four functional groups
+  (Filled prefix icons in `surfaces.md`). `ListLeadingStyle` carries the mapping from `lib/ui/icons/glyph_tones.dart`
+  and `ListRow` applies it to the leading widget.
 - Deliberate deviation: an untitled section after a footer starts 7.45 closer than iOS. UIKit sizes a header by the
   footer before it, which a sliver list cannot compose; FlClash matches the common case, a titled header after a
   footer.
@@ -522,11 +546,17 @@ footnote 15.51), so baselines are compared, not boxes.
   (`DetailHeader`); the head stands 16 above the tabs on a phone and 20 on desktop, and the tabs 20 above the first
   section (`_clearance` in `lib/features/connection/detail_tabs.dart`); a `FigureCard` figure is headline 17. The tabs
   are `SegmentedControl`s, 32 tall with 13 labels (Segmented control above).
-- Deliberate deviation: desktop uses the same sizes, at the iPad rule (20/20), and no longer tightens rows with
-  `VisualDensity.compact`.
-- Deliberate deviation: a leading icon stays a 24 dp line glyph with no plate. iOS's 29 pt settings icon is a filled
-  rounded square around an 18-20 pt symbol, and a bare glyph grown to that size reads far heavier than the rows'
-  text; only the slot, its center and the text start follow iOS.
+- Deliberate deviation: desktop uses the same sizes, at the iPad rule (20/20).
+- iOS's own symbols are about 24.7 wide, so their ink starts at the inset and is centered 12 past it; FlClash's line
+  glyphs draw 15 to 20 wide on a 24 grid, so the row aligns their ink edge with the inset, as it does the trailing
+  chevron's, and the text moves in with it, keeping its gap from the ink. A row's first and last visible edges therefore
+  sit the same distance from the card's edge whatever stands first.
+- A plain `ListItem` line icon uses a 22 dp box, independent of the card's 20 dp icon theme. At 390×844 dp
+  (Tools → Backup and restore, Flutter widget render, Roboto at 1×, 3 pixels per dp), the card starts at x=16,
+  the nominal ink at x=32 and the title and separator at x=63.875 (32 + 22 − 2×2.0625 + 14). Individual strokes
+  vary around that median inset. The filled plate starts at x=32 and its title at x=74. An explicit glyph size,
+  color or fill keeps the caller's styling and the default gap. With badges off, a nonzero fill inherited
+  at the row also keeps the original glyph size and gap.
 
 ## Outline disclosure (group unfold and fold)
 
@@ -622,10 +652,27 @@ CAAnimation; it is a spring inside the UIKit process, with initial velocity = re
   size in about 0.2 s and settling at 0.45 s; rows are 42 dp, 17 Regular, with a leading icon.
 - Animation: opening is scale 0.2→1 + opacity 0→1 with a spring k522.9 c38.87 (zeta .85), settling at 0.405 s, with the
   pivot on the side near the text; closing is k372.9 c32.83, visually gone in 0.12-0.15 s. Dragging a handle hides the
-  menu for 0.25 s from when it starts moving, and it springs back at the new position 0.1 s after the finger lifts. A
-  pressed item is a capsule of about 71×38 inside the cell, filled (241,241,247) in light, with no scaling. Position:
-  the menu top = row bottom + 15, or its bottom = row top - 15; if the row center is in the upper half of the safe area
-  the menu goes below (boundary about 451); horizontally it is centered on the selection and clamped to a 16 margin.
+  menu for 0.25 s from when it starts moving, and it springs back at the new position 0.1 s after the finger lifts.
+  Position: the menu top = row bottom + 15, or its bottom = row top - 15; if the row center is in the upper half of the
+  safe area the menu goes below (boundary about 451); horizontally it is centered on the selection and clamped to a 16
+  margin.
+- Select and Select All do not swap the items of the menu that is up: it closes, and a new one opens for the selection.
+  On a `UITextView` (iOS 27, five runs) the close starts 40-80 ms after the finger lifts, and the new menu starts its
+  usual opening 200-270 ms, typically 250, after that. On touch FlClash does the same, in `TextSelectionMenu` and in the
+  editor: it pops the route and pushes an `EditMenuRoute` that `follows`, which waits 250 ms before it opens. Desktop
+  select-all only closes the menu.
+- Press: a held item lights a capsule as wide as its cell and 36 high, filled (241,241,247) in light, and the whole bar
+  swells about its center until its longer side is 16 pt longer (202.7×44 → 218.7×47.5, a lone Copy 76×44 → 92×53.3),
+  the highlight and labels with it; the item does not scale on its own. The swell starts about 80 ms after the touch
+  lands, so a shorter tap shows none, and follows a spring of about k405 zeta .63 (peak +17.3). A finger dragged 90 pt
+  below pulls the bar only 0.6 pt, and letting go springs it back, 1.2 pt under its rest width on the way. The card the
+  chevron unfolds does not swell under a press. As the highlight appears, the dividers beside the lit item are hidden
+  and the whole glass brightens: over a gray page of 128 it goes from about 194 to 207, over one of 40 from about 153
+  to 168, +11 to +15 along the bar and up to +18 next to the finger.
+- Press in FlClash: the bar is under `ElasticPress` with `maxPull` 1, whose spring is k311 zeta .593. It hides the same
+  dividers, and on glass adds a washed-out `LiquidGlassGlow` that renders +13 to +15 over those two pages, in over 120
+  ms and out over 360; being a shader uniform, it takes no capture. A solid menu does not brighten. Deliberate
+  deviations: the swell starts at touch down, so a short tap swells in full too, and the bar can be pulled about 1 pt.
 - Glass: the UIKit layer parameters (light blur 5, white x 1.03 ...) cannot be filled directly into our fields. FlClash
   fit: `LiquidGlassStyle.editMenu` blur 0, haze .71 / hazeBlur 15.6; light tint white .52, saturation 1.97, brightness
   .98; dark tint gray .27 at .52, contrast -.33, saturation 1.8, brightness 1.55, with a body error of at most 5/255.
@@ -646,15 +693,15 @@ CAAnimation; it is a spring inside the UIKit process, with initial velocity = re
   paragraph; tapping inside the selection toggles the menu; a long press shows the magnifier and the floating cursor,
   and releasing places the cursor without a menu. Long press on an empty field: iOS shows the magnifier even for an
   empty UITextField, Android does not for an empty EditText (Flutter shows it on long press, still different).
-- Deliberate deviation: the capsule keeps 4 dp at each end (width = 8 + the cells; the pressed capsule is 32 high with 6
-  from each end, with the same color as a pressed PopupMenu row); the expanded card has 8 inner padding, 16 row
-  corners and a 24 card corner; on phones the menu stays after select-all (iOS measures that it does not appear, which
-  was judged a problem), while desktop select-all still closes the menu. Editor menu anchor: the cursor rect, a
-  single-line selected segment, or the whole row for multiple lines.
+- Deliberate deviation: the capsule keeps 4 dp at each end (width = 8 + the cells), and the pressed highlight stays
+  inside it, 2 in from its cell at each side and 32 high where iOS fills the cell at 36, with the same color as a pressed
+  PopupMenu row; the expanded card has 8 inner padding, 16 row corners and a 24 card corner. Editor menu anchor: the
+  cursor rect, a single-line selected segment, or the whole row for multiple lines.
 - Menu ownership: `EditMenuRoute` (`edit_menu.dart`) only runs an item when tapped and does not close itself; the
-  selection owner decides whether to close it or to update `items` / `selection` (a ValueListenable), like Flutter's
-  toolbar model. Do not go back to the "close then reopen" patch. `SelectableRegion` re-shows by itself on select-all,
-  which is still a new route.
+  selection owner decides whether to close it, to update `items` / `selection` (a ValueListenable), or to replace it
+  with one that `follows`, like Flutter's toolbar model. Each route has its own listenables, so that a closing menu
+  leaves with the items it had. `SelectableRegion` answers select-all with a new menu widget, so `TextSelectionMenu`
+  remembers the pick by owner.
 
 ## Foreground notification banner
 

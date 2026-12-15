@@ -1,7 +1,8 @@
-import 'package:fl_clash/common/service_probe.dart' show routedOutbound;
+import 'package:fl_clash/core/service_probe.dart' show routedOutbound;
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/ip_quality.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -11,6 +12,8 @@ import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/status_settings.dart';
+import 'package:fl_clash/views/dashboard/style.dart';
+import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/views/dashboard/widgets/current_outbound.dart';
 import 'package:fl_clash/views/dashboard/widgets/current_outbound_toggle.dart';
 import 'package:fl_clash/views/dashboard/widgets/run_status.dart';
@@ -35,6 +38,7 @@ const _profile = Profile(
   autoUpdateDuration: Duration.zero,
 );
 const _other = Profile(id: 2, label: 'Work', autoUpdateDuration: Duration.zero);
+const _cardBounds = Key('card bounds');
 
 class _RecordingSetupAction extends SetupAction {
   final requests = <bool>[];
@@ -67,7 +71,7 @@ Widget _card(DashboardDensity density) {
     child: DashboardDensityScope(
       density: density,
       scale: 1,
-      child: const StatusCard(),
+      child: const RepaintBoundary(key: _cardBounds, child: StatusCard()),
     ),
   );
   // A phone's card is as tall as what it holds.
@@ -157,10 +161,93 @@ void main() {
   Color glyphColor(WidgetTester tester, Glyph glyph) =>
       tester.widget<GlyphIcon>(find.byGlyph(glyph)).color!;
 
+  testWidgets(
+    'animation leaves semantics and time alone and replay leaves the card idle',
+    (tester) async {
+      container = containerWith(connected: true);
+      final view = container.read(androidServiceViewProvider.notifier);
+      void display(int seq, bool wanted) => view.display(
+        ServiceObservation.fromSnapshot(1, {
+          'seq': seq,
+          'intent': 1,
+          'wanted': wanted,
+          'paused': false,
+          'settled': !wanted,
+        }),
+      );
+      display(1, false);
+      await pumpCard(tester);
+      view.animate(true);
+      await tester.pump();
+      expect(
+        tester.widget<BloomStartToggle>(find.byType(BloomStartToggle)).running,
+        isTrue,
+      );
+      expect(find.byTooltip('Start'), findsOneWidget);
+      expect(container.read(runTimeProvider), isNull);
+      display(2, true);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Stop'), findsOneWidget);
+      expect(container.read(runTimeProvider), isNull);
+      final header = tester.widget<StatusCardHeader>(
+        find.byType(StatusCardHeader),
+      );
+      final card = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(_cardBounds),
+      );
+      card.debugResetMetrics();
+      for (var seq = 3; seq < 13; seq++) {
+        display(seq, true);
+        await tester.pump();
+        expect(
+          tester.widget<StatusCardHeader>(find.byType(StatusCardHeader)),
+          same(header),
+        );
+      }
+      expect(card.debugSymmetricPaintCount, 0);
+      expect(card.debugAsymmetricPaintCount, 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      display(13, false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<BloomStartToggle>(find.byType(BloomStartToggle)).running,
+        isFalse,
+      );
+    },
+  );
+
+  for (final style in StatusCardStyle.values) {
+    for (final paused in [false, true]) {
+      testWidgets(
+        '$style stops a disconnected service even when paused=$paused',
+        (tester) async {
+          container = containerWith(style: style);
+          container.read(coreStatusProvider.notifier).value =
+              CoreStatus.disconnected;
+          container
+              .read(androidServiceViewProvider.notifier)
+              .display(
+                ServiceObservation.fromSnapshot(1, {
+                  'seq': 1,
+                  'intent': 1,
+                  'wanted': true,
+                  'paused': paused,
+                  'settled': paused,
+                }),
+              );
+          await pumpCard(tester);
+          await tester.tap(find.byTooltip(paused ? 'Suspended…' : 'Stop'));
+          await tester.pumpAndSettle();
+          expect(action.requests, [false]);
+        },
+      );
+    }
+  }
+
   testWidgets('the glow repaints itself alone and rests once open', (
     tester,
   ) async {
-    container = containerWith();
+    container = containerWith(connected: true);
     await pumpCard(tester);
     final glow = tester.renderObject<RenderRepaintBoundary>(
       find
@@ -196,6 +283,8 @@ void main() {
       expect(find.text('Rule'), findsOneWidget);
       expect(find.text('Not running'), findsOneWidget);
       expect(find.text('00:00:00'), findsOneWidget);
+      expect(find.text('Organization'), findsNothing);
+      expect(find.byType(DashboardChip), findsOneWidget);
       expect(ips, isNull);
     });
 
@@ -277,6 +366,39 @@ void main() {
   });
 
   group('the blooming start button', () {
+    for (final density in DashboardDensity.values) {
+      testWidgets('rests in a light just past itself on the ${density.name} '
+          'dashboard', (tester) async {
+        container = containerWith();
+        await pumpCard(tester, density: density);
+        await tester.pumpAndSettle();
+        final bounds = find.byKey(_cardBounds);
+        final button = find.byType(BloomStartToggle);
+        final center = tester.getCenter(button) - tester.getTopLeft(bounds);
+        final radius =
+            tester.getSize(button).width * BloomStartToggle.closedShare / 2;
+        final card = DashboardColors.of(tester.element(bounds)).card;
+
+        final boundary = tester.renderObject<RenderRepaintBoundary>(bounds);
+        final (pixels, width) = (await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          final data = (await image.toByteData())!;
+          final width = image.width;
+          image.dispose();
+          return (data, width);
+        }))!;
+        int pixelPast(double distance) {
+          final x = (center.dx + radius + distance).round();
+          return pixels.getUint32((center.dy.round() * width + x) * 4);
+        }
+
+        final argb = card.toARGB32();
+        final bare = ((argb << 8) | (argb >> 24)) & 0xFFFFFFFF;
+        expect(pixelPast(4), isNot(bare));
+        expect(pixelPast(12), bare);
+      });
+    }
+
     testWidgets('is a bare circle until the tunnel starts, then blooms', (
       tester,
     ) async {
@@ -338,19 +460,16 @@ void main() {
   });
 
   group('the status settings', () {
-    testWidgets('default to the classic style over the exit address', (
+    testWidgets('default to the bloom style over the exit address', (
       tester,
     ) async {
-      container = containerWith(
-        style: StatusCardStyle.classic,
-        exitAddress: true,
-      );
+      container = containerWith(exitAddress: true);
       await pumpCard(tester);
 
       expect(find.byType(ExitStatusContent), findsOneWidget);
-      expect(find.byType(OutboundStartToggle), findsOneWidget);
+      expect(find.byType(BloomStartToggle), findsOneWidget);
       expect(ips!.watched, [routedOutbound]);
-      expect(const AppSettingProps().statusCardStyle, StatusCardStyle.classic);
+      expect(const AppSettingProps().statusCardStyle, StatusCardStyle.bloom);
       expect(const AppSettingProps().statusCardExitAddress, isTrue);
     });
 

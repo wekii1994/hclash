@@ -791,27 +791,19 @@ abstract final class AppGlyphs {
     ], role: GlyphRole.detail),
   ]);
 
-  static const cloudSync = Glyph([
-    GlyphPath(
-      'M7 19.4A4.2 4.2 0 0 1 5.06 11.47A6 6 0 1 1 16.95 9.83A4.8 4.8 0 0 1 16.4 19.4Z',
-    ),
-    GlyphArc(
-      11,
-      13.2,
-      3,
-      math.pi * 0.1944,
-      math.pi * 1.5,
-      role: GlyphRole.detail,
-    ),
+  static const backupRestore = Glyph([
+    GlyphCircle(12, 12, 5.4),
     GlyphPolyline([
-      GlyphVertex(12.72, 10.74),
-      GlyphVertex(13.46, 11.26),
+      GlyphVertex(12, 9.3),
+      GlyphVertex(12, 12),
+      GlyphVertex(14.2, 13.3),
     ], role: GlyphRole.detail),
+    GlyphPath('M3.54 8.92A9 9 0 1 1 5.11 17.79', role: GlyphRole.line),
     GlyphPolyline([
-      GlyphVertex(13.01, 8.7),
-      GlyphVertex(13.46, 11.26, 0.4),
-      GlyphVertex(10.9, 11.71),
-    ], role: GlyphRole.detail),
+      GlyphVertex(6.18, 7.11),
+      GlyphVertex(3.54, 8.92),
+      GlyphVertex(2.69, 5.84),
+    ], role: GlyphRole.line),
   ]);
 
   static const link = Glyph([

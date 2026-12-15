@@ -22,7 +22,7 @@ be checked against the new SDK with a plain `diff` of that file between the two 
   thread waits inside the engine under the first `order` of `MainFlutterWindow` (`viewWillAppear`) while Metal's
   compiler service builds Impeller's shaders and never answers; no Core starts and no crash report is written.
   `FLTEnableImpeller` set to false in the bundle's `Info.plist` brings it up. Apple Silicon is not affected.
-- **Workaround:** the release job for `macos-15-intel` (`arch: amd64`) runs
+- **Workaround:** the release job for the Intel package (`platform: macos`, `arch: amd64`) runs
   `plutil -replace FLTEnableImpeller -bool NO macos/Runner/Info.plist` before `tool/package.dart`, so only the Intel
   DMG renders with Skia. The checked-in `Info.plist` does not set the key, so local builds and the arm64 DMG keep
   Impeller. The macOS embedder reads the key at launch in `FlutterDartProject.mm` (`enableImpeller`), release builds
@@ -122,9 +122,9 @@ be checked against the new SDK with a plain `diff` of that file between the two 
 - **Workaround:** `_LiquidGlassHostLayer._snapshot` sets each slot's transform inside a `save` of its own, and each
   band's offset, restored before the layer is.
 - **Remove when:** a test fails on an SDK that has the bug and passes on the new one without the `save`s. The
-  frosted-pane case of `test/widgets/liquid_glass_host_test.dart` cannot decide it: under
-  `flutter test --enable-impeller` it passes without the band offset's `save` on both 3.47.9 and 3.50.0. The slot's
-  `save` also scopes its `clipRect`, so it stays whatever the engine does.
+  frosted-pane case of `plugins/prism_ui/test/widgets/liquid_glass_host_test.dart` cannot decide it:
+  under `flutter test --enable-impeller` it passes without the band offset's `save` on both 3.47.9 and
+  3.50.0. The slot's `save` also scopes its `clipRect`, so it stays whatever the engine does.
 
 ## Removed before their check ran
 

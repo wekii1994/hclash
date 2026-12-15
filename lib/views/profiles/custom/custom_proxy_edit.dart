@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
+import 'package:fl_clash/models/custom_proxy_names.dart';
 import 'package:fl_clash/models/models.dart' hide FileInfo;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'custom_proxy_collections.dart';
 import 'custom_proxy_fields.dart';
+import 'custom_proxy_pem_field.dart';
 import 'custom_proxy_share_links.dart';
 
 Future<String> customProxyDeleteMessage(
@@ -108,7 +110,6 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
   String? _coreError;
   bool _saving = false;
   bool _submitted = false;
-  var _revealed = <String>{};
   late Set<ProxyField> _shown;
 
   /// Added options not given a value since, the only ones a save keeps empty.
@@ -126,11 +127,11 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
     _shown = _shownIn(proxy);
     _untouched = {
       for (final field in proxy.emptyOptions)
-        if (proxy.valueOf(field) == null) field,
+        if (!_hasValue(proxy, field)) field,
     };
     NestedFormSheet.bindSave(context, _handleSave);
     ref.listenManual(customProxyProvider, (_, proxy) {
-      _untouched.removeWhere((field) => proxy.valueOf(field) != null);
+      _untouched.removeWhere((field) => _hasValue(proxy, field));
     });
     ref.listenManual(
       customProxyProvider.select((state) => state.definition),
@@ -205,7 +206,7 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
           ).single.definition;
     final next = _withShown(current.copyWith(definition: named), {
       for (final field in _shown)
-        if (current.valueOf(field) == null) field,
+        if (!_hasValue(current, field)) field,
     });
     ref.read(customProxyProvider.notifier).value = next;
     setState(() {
@@ -214,18 +215,21 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
     });
   }
 
+  static bool _hasValue(CustomProxy proxy, ProxyField field) =>
+      field.kind == ProxyFieldKind.map
+      ? proxy.stringMapOf(field).isNotEmpty
+      : proxy.valueOf(field) != null;
+
   static Set<ProxyField> _shownIn(CustomProxy proxy) => {
     for (final field in proxy.options)
-      if (proxy.valueOf(field) != null || proxy.emptyOptions.contains(field))
-        field,
+      if (_hasValue(proxy, field) || proxy.emptyOptions.contains(field)) field,
   };
 
   CustomProxy _withShown(CustomProxy proxy, Set<ProxyField> shown) =>
       proxy.copyWith(
         emptyOptions: {
           for (final field in shown)
-            if (proxy.valueOf(field) == null && _untouched.contains(field))
-              field,
+            if (!_hasValue(proxy, field) && _untouched.contains(field)) field,
         },
       );
 
@@ -239,10 +243,10 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
       for (final field in proxy.options)
         if (_shown.contains(field) ||
             unlocked.contains(field) ||
-            proxy.valueOf(field) != null)
+            _hasValue(proxy, field))
           field,
     };
-    _untouched.addAll(unlocked.where((field) => proxy.valueOf(field) == null));
+    _untouched.addAll(unlocked.where((field) => !_hasValue(proxy, field)));
     ref.read(customProxyProvider.notifier).value = _withShown(proxy, shown);
     setState(() {
       _shown = shown;
@@ -294,7 +298,7 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
       next,
       unlocked: [
         for (final option in next.options)
-          if (!offered.contains(option)) option,
+          if (!offered.contains(option) && !option.onDemand) option,
       ],
     );
   }
@@ -334,20 +338,16 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
     Widget? leading,
     ValueChanged<Object?>? onChanged,
   }) {
-    return ProxySecretFieldRow(
+    return FormRow(
       title: title,
-      fieldKey: key,
-      revision: _revision,
-      value: value,
-      hintText: hintText,
-      revealed: _revealed.contains(key),
-      onToggleReveal: () {
-        setState(() {
-          _revealed = {..._revealed}..addOrRemove(key);
-        });
-      },
       leading: leading,
-      onChanged: onChanged ?? (value) => _update(key, value),
+      trailing: FormRowSecretTextField(
+        key: ValueKey('$key-$_revision'),
+        initialValue: value,
+        hintText: hintText ?? context.appLocalizations.optional,
+        inputFormatters: TextInputLimits.limit(TextInputLimits.password),
+        onChanged: onChanged ?? (value) => _update(key, value),
+      ),
     );
   }
 
@@ -400,6 +400,14 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
         proxy: proxy,
         field: field,
         title: title,
+        leading: leading,
+      ),
+      ProxyFieldKind.certificate ||
+      ProxyFieldKind.privateKey => ProxyPemFieldRow(
+        proxy: proxy,
+        field: field,
+        title: title,
+        hintText: hintText ?? appLocalizations.optional,
         leading: leading,
       ),
     };
@@ -494,17 +502,24 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
       ProxyFieldKind.choice => proxy.choicesOf(field).firstOrNull,
       _ => null,
     };
-    final value = proxy.valueOf(field) ?? initial;
     _shown = {..._shown, field};
-    if (value == null) {
+    if (!_hasValue(proxy, field)) {
+      if (initial != null) {
+        _updateOption(field, initial);
+        return;
+      }
       _untouched.add(field);
     }
-    _updateOption(field, value);
+    _syncShown(proxy);
   }
 
   void _handleRemoveOption(ProxyField field) {
     _shown = {..._shown}..remove(field);
-    _updateOption(field, null);
+    if (field.kind == ProxyFieldKind.map) {
+      _syncShown(ref.read(customProxyProvider).withEntries(field, const {}));
+    } else {
+      _updateOption(field, null);
+    }
   }
 
   Widget _buildOptions(CustomProxy proxy) {

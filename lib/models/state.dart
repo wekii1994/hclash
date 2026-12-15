@@ -149,14 +149,6 @@ abstract class SystemProxySelectorState with _$SystemProxySelectorState {
 }
 
 @freezed
-abstract class CurrentProfileSelectorState with _$CurrentProfileSelectorState {
-  const factory CurrentProfileSelectorState({
-    required String label,
-    required Map<String, String> selectedMap,
-  }) = _CurrentProfileSelectorState;
-}
-
-@freezed
 abstract class DashboardState with _$DashboardState {
   const factory DashboardState({
     required List<DashboardWidget> dashboardWidgets,
@@ -175,8 +167,7 @@ abstract class SelectedProxyState with _$SelectedProxyState {
 @freezed
 abstract class SharedState with _$SharedState {
   const factory SharedState({
-    // Gson's JsonObject adapter rejects a JSON null, which would drop the sync.
-    @JsonKey(includeIfNull: false) SetupParams? setupParams,
+    required SetupParams setupParams,
     VpnOptions? vpnOptions,
     required String stopTip,
     required String startTip,
@@ -191,8 +182,16 @@ abstract class SharedState with _$SharedState {
       _$SharedStateFromJson(json);
 }
 
-extension SharedStateExt on SharedState {
-  SharedState get needSyncSharedState => copyWith(setupParams: null);
+/// Everything the profile build takes from the settings.
+@freezed
+abstract class ConfigInputs with _$ConfigInputs {
+  const factory ConfigInputs({
+    required PatchClashConfig patchConfig,
+    required bool appendSystemDns,
+    required bool bypassPrivateRoute,
+    required AuthenticationProps authentication,
+    required Tailscale tailscale,
+  }) = _ConfigInputs;
 }
 
 @freezed
@@ -250,6 +249,14 @@ abstract class MitmModuleSource with _$MitmModuleSource {
 abstract class MigrationData with _$MigrationData {
   const factory MigrationData({
     Map<String, Object?>? configMap,
+    DatabaseSnapshot? snapshot,
+  }) = _MigrationData;
+}
+
+@freezed
+abstract class DatabaseSnapshot with _$DatabaseSnapshot {
+  const factory DatabaseSnapshot({
+    required bool complete,
     @Default([]) List<Rule> rules,
     @Default([]) List<Script> scripts,
     @Default([]) List<Profile> profiles,
@@ -259,7 +266,8 @@ abstract class MigrationData with _$MigrationData {
     @Default([]) List<CustomProxy> customProxies,
     @Default([]) List<ProxyDialer> proxyDialers,
     @Default([]) List<MitmModule> mitmModules,
-  }) = _MigrationData;
+    List<IconSet>? iconSets,
+  }) = _DatabaseSnapshot;
 }
 
 @freezed
@@ -273,6 +281,7 @@ abstract class SetupState with _$SetupState {
     required List<Rule> addedRules,
     required Script? script,
     required ProfileOverrides overrides,
+    @Default(false) bool trustInbounds,
     @Default([]) List<ClashProvider> clashProviders,
     @Default({}) Map<String, int> profileProviders,
     @Default([]) List<CustomProxy> appProxies,

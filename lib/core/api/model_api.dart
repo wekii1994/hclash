@@ -10,7 +10,8 @@ extension ModelApi on CoreApi {
   Future<CoreCapabilities> getCapabilities() async =>
       capabilitiesOf(await capabilities());
 
-  Future<CoreMemoryStats> getMemoryStats() async => memoryOf(await stats());
+  Future<CoreMemoryStats> getMemoryStats({StatsView? view}) async =>
+      memoryOf(await stats(view: view));
 
   Future<List<ExternalProvider>> getExternalProviders() async => [
     for (final info in await providers()) providerOf(info),
@@ -21,8 +22,8 @@ extension ModelApi on CoreApi {
     return info == null ? null : providerOf(info);
   }
 
-  Future<RuleSetInfo> compileRules(String name, {String? url}) async {
-    final info = await compileRuleSet(name, url: url);
+  Future<RuleSetInfo> inspectRules(String name, {String? url}) async {
+    final info = await inspectRuleSet(name, url: url);
     return (
       behavior: RuleProviderBehavior.values.byName(info.behavior),
       format: RuleProviderFormat.values.byName(info.format),

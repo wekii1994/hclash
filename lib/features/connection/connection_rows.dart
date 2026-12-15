@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
@@ -81,6 +82,16 @@ class ConnectionRows extends ChangeNotifier implements MinuteRows<int> {
   }
 
   bool get following => _following;
+
+  bool canDeferUpdate(ConnectionLog log) {
+    if (!_following) {
+      return false;
+    }
+    if (!identical(_log?.lineage, log.lineage)) {
+      return _held.isEmpty && _log?.length == 0;
+    }
+    return _active == 0 || log.activeCount > 0;
+  }
 
   bool get _ranked => _order != ConnectionOrder.time;
 

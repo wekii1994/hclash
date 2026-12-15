@@ -1,6 +1,7 @@
-import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/features/ip_quality/labels.dart';
 import 'package:fl_clash/models/models.dart';
@@ -11,11 +12,20 @@ import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/shapes/shapes.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart'
+    show RenderingStrategy;
 
 import 'card.dart';
 
 const _ipChipGap = 4.0;
+
+const _flagMask =
+    '<mask id="a"><circle cx="256" cy="256" r="256" fill="#fff"/></mask>'
+    '<g mask="url(#a)">';
+const _flagClip =
+    '<clipPath id="a"><circle cx="256" cy="256" r="256"/></clipPath>'
+    '<g clip-path="url(#a)">';
 
 double outboundExitHeight(
   BuildContext context, {
@@ -26,10 +36,29 @@ double outboundExitHeight(
     _ipChipGap +
     _chipHeight(large);
 
+sealed class ExitFlag {
+  const ExitFlag();
+}
+
+class AwaitedFlag extends ExitFlag {
+  const AwaitedFlag();
+}
+
+class CountryFlag extends ExitFlag {
+  const CountryFlag(this.code);
+
+  final String code;
+}
+
+class UnknownFlag extends ExitFlag {
+  const UnknownFlag();
+}
+
 class OutboundExitRow extends StatelessWidget {
   const OutboundExitRow({
     super.key,
     required this.info,
+    required this.flag,
     required this.failed,
     required this.loading,
     required this.checking,
@@ -42,6 +71,7 @@ class OutboundExitRow extends StatelessWidget {
   });
 
   final IpInfo? info;
+  final ExitFlag flag;
   final bool failed;
   final bool loading;
   final bool checking;
@@ -88,7 +118,7 @@ class OutboundExitRow extends StatelessWidget {
       spacing: 12,
       children: [
         _CountryBadge(
-          countryCode: info?.countryCode,
+          flag: flag,
           size: badgeSize,
           active: active,
           checking: checking,
@@ -163,36 +193,75 @@ class _IpChips extends StatelessWidget {
     final height = _chipHeight(large);
     return SizedBox(
       height: height,
-      child: Align(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
-        child: switch (quality) {
-          null when loading => SkeletonPill(width: 48, height: height),
-          final quality => DashboardChip(
-            label:
-                quality?.type.label(context) ??
-                context.appLocalizations.ipTypeUnknown,
-            large: large,
-          ),
-        },
+        child: Row(
+          spacing: 6,
+          children: switch (quality) {
+            final quality? => [
+              Semantics(
+                label: quality.type.label(context),
+                excludeSemantics: true,
+                child: DashboardChip(
+                  label: quality.type.shortLabel(context),
+                  large: large,
+                ),
+              ),
+              if (quality.level case final level?)
+                _QualityChip(level: level, large: large),
+            ],
+            null when loading => [
+              for (var i = 0; i < 2; i++)
+                SkeletonPill(width: 48, height: height),
+            ],
+            null => [
+              DashboardChip(
+                label: context.appLocalizations.ipTypeUnknown,
+                large: large,
+              ),
+            ],
+          },
+        ),
       ),
     );
   }
 }
 
-const _spinPeriod = Duration(milliseconds: 1500);
+class _QualityChip extends StatelessWidget {
+  const _QualityChip({required this.level, required this.large});
 
-/// The exit's country on a clover that checks the exit again when tapped and
-/// turns while it is being checked.
+  final IpQualityLevel level;
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '${context.appLocalizations.ipQuality} ${level.label(context)}',
+      excludeSemantics: true,
+      child: DashboardChip(
+        label: level.shortLabel(context),
+        tone: switch (level) {
+          IpQualityLevel.good => DashboardChipTone.ok,
+          IpQualityLevel.normal => DashboardChipTone.warn,
+          IpQualityLevel.risky => DashboardChipTone.error,
+        },
+        large: large,
+      ),
+    );
+  }
+}
+
 class _CountryBadge extends StatefulWidget {
   const _CountryBadge({
-    required this.countryCode,
+    required this.flag,
     required this.size,
     required this.active,
     required this.checking,
     required this.onRefresh,
   });
 
-  final String? countryCode;
+  final ExitFlag flag;
   final double size;
   final bool active;
   final bool checking;
@@ -202,46 +271,9 @@ class _CountryBadge extends StatefulWidget {
   State<_CountryBadge> createState() => _CountryBadgeState();
 }
 
-class _CountryBadgeState extends State<_CountryBadge>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _turns = AnimationController(
-    vsync: this,
-    duration: _spinPeriod,
-  );
+class _CountryBadgeState extends State<_CountryBadge> {
   var _hovered = false;
   var _focused = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _spin();
-  }
-
-  @override
-  void didUpdateWidget(_CountryBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.checking != widget.checking) {
-      _spin();
-    }
-  }
-
-  @override
-  void dispose() {
-    _turns.dispose();
-    super.dispose();
-  }
-
-  void _spin() {
-    if (context.disableAnimations) {
-      _turns.value = 0;
-    } else if (widget.checking) {
-      _turns.repeat();
-    } else {
-      // A clover looks the same every quarter turn, so it stops on the next.
-      final rest = (_turns.value * 4).ceil() / 4;
-      _turns.animateTo(rest, duration: _spinPeriod * (rest - _turns.value));
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -251,12 +283,11 @@ class _CountryBadgeState extends State<_CountryBadge>
         : colorScheme.onSurfaceVariant;
     final enabled = !widget.checking;
     final size = widget.size;
-    final code = widget.countryCode;
+    final flag = widget.flag;
     final tooltip = context.appLocalizations.retry;
-    final color = Color.alphaBlend(
-      foreground.withValues(alpha: enabled && _hovered ? 0.08 : 0),
-      DashboardColors.of(context).tone2,
-    );
+    final unknown = _UnknownCountry(size: size, color: foreground);
+    // ActivityIndicator's 4 wide ring fills 20/24 of it; the 2 clears the flag.
+    final ringSize = (size / 2 + 2 + 4) * 2 * 24 / 20;
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -269,34 +300,126 @@ class _CountryBadgeState extends State<_CountryBadge>
           onFocusChange: (value) => setState(() => _focused = value),
           child: ElasticPress(
             enabled: enabled,
-            child: AnimatedBuilder(
-              animation: _turns,
-              builder: (_, child) => ShapeBadge(
-                shape: MaterialShapes.clover4Leaf,
-                color: color,
-                size: size,
-                rotation: _turns.value * 2 * math.pi,
-                ring: _focused ? focusRingSide(colorScheme) : null,
-                child: child,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: ShapeDecoration(
+                color: foreground.withValues(
+                  alpha: enabled && _hovered ? 0.08 : 0,
+                ),
+                shape: AppShape.circle.copyWith(
+                  side: _focused ? focusRingSide(colorScheme) : BorderSide.none,
+                ),
               ),
-              child: code == null || code.isEmpty
-                  ? GlyphIcon(
-                      AppGlyphs.proxies,
-                      size: size * 0.42,
-                      color: foreground,
-                    )
-                  : Text(
-                      code.toUpperCase(),
-                      maxLines: 1,
-                      style: AppTextStyle.footnote
-                          .of(context, emphasized: true)
-                          .copyWith(
-                            color: foreground,
-                            letterSpacing: 0.04 * AppTextStyle.footnote.size,
-                          ),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  switch (flag) {
+                    AwaitedFlag() => SkeletonPill(width: size, height: size),
+                    CountryFlag(:final code) => _CircleFlag(
+                      key: ValueKey(code),
+                      code: code,
+                      size: size,
+                      fallback: unknown,
                     ),
+                    UnknownFlag() => _MarkShadow(child: unknown),
+                  },
+                  Positioned.fill(
+                    child: OverflowBox(
+                      maxWidth: ringSize,
+                      maxHeight: ringSize,
+                      child: FadeBox(
+                        child: widget.checking && flag is! AwaitedFlag
+                            ? ActivityIndicator(size: ringSize)
+                            : const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CircleFlag extends StatelessWidget {
+  const _CircleFlag({
+    super.key,
+    required this.code,
+    required this.size,
+    required this.fallback,
+  });
+
+  final String code;
+  final double size;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    // Only the package's assets are used: its widget cannot rasterize, so the
+    // SVG mask would cost two offscreen layers on every frame.
+    return SvgPicture(
+      _CircleFlagLoader(code),
+      width: size,
+      height: size,
+      renderingStrategy: RenderingStrategy.raster,
+      semanticsLabel: code.toUpperCase(),
+      placeholderBuilder: (_) => SkeletonPill(width: size, height: size),
+      imageBuilder: (_, flag) => _MarkShadow(child: flag),
+      errorBuilder: (_, _, _) => _MarkShadow(child: fallback),
+    );
+  }
+}
+
+class _MarkShadow extends StatelessWidget {
+  const _MarkShadow({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: AppShape.circle,
+        shadows: DashboardShadows.mark(context),
+      ),
+      child: child,
+    );
+  }
+}
+
+// vector_graphics drops a mask's alpha, which leaves the round flag's rim jagged.
+class _CircleFlagLoader extends SvgAssetLoader {
+  _CircleFlagLoader(String code)
+    : super(
+        'assets/svg/${code.toLowerCase()}.svg',
+        packageName: 'circle_flags',
+      );
+
+  @override
+  String provideSvg(ByteData? message) =>
+      super.provideSvg(message).replaceFirst(_flagMask, _flagClip);
+}
+
+class _UnknownCountry extends StatelessWidget {
+  const _UnknownCountry({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: DashboardColors.of(context).tone2,
+        shape: AppShape.circle,
+      ),
+      child: SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: GlyphIcon(AppGlyphs.proxies, size: size * 0.42, color: color),
         ),
       ),
     );

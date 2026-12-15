@@ -629,7 +629,7 @@ class _ScriptItem extends ConsumerWidget {
         lastUpdateTime: script.lastUpdateTime,
         isUpdating: isUpdating,
         onSync: () =>
-            ref.read(resourcesActionProvider.notifier).updateScript(script),
+            ref.read(scriptsActionProvider.notifier).updateScript(script),
       ),
     );
   }
@@ -680,6 +680,7 @@ class UpdateGeoUrlFormDialog extends StatelessWidget {
       title: title,
       value: url,
       resetValue: defaultValue,
+      keyboardType: TextInputType.url,
       inputFormatters: TextInputLimits.limit(TextInputLimits.url),
       validator: (value) {
         if (value == null || value.isEmpty) {

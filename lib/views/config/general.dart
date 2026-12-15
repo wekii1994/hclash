@@ -181,6 +181,7 @@ class AuthenticationAccountItem extends ConsumerWidget {
     return ConfigTextItem(
       title: (l) => l.account,
       maxLength: TextInputLimits.userName,
+      keyboardType: TextInputType.url,
       selector: networkSettingProvider.select(
         (state) => state.authentication.username,
       ),
@@ -202,6 +203,7 @@ class AuthenticationPasswordItem extends ConsumerWidget {
     return ConfigTextItem(
       title: (l) => l.password,
       maxLength: TextInputLimits.password,
+      keyboardType: TextInputType.url,
       selector: networkSettingProvider.select(
         (state) => state.authentication.password,
       ),
@@ -221,6 +223,7 @@ class ExternalControllerSecretItem extends ConsumerWidget {
     return ConfigTextItem(
       title: (l) => l.externalControllerSecret,
       maxLength: TextInputLimits.password,
+      keyboardType: TextInputType.url,
       selector: patchClashConfigProvider.select((state) => state.secret),
       normalize: (value) => value.trim(),
       onChanged: (ref, value) => ref
@@ -263,18 +266,18 @@ class GeneralView extends ConsumerWidget {
 
   List<Widget> _startupItems(AppLocalizations appLocalizations) {
     return [
-      if (system.isDesktop) ...[
+      if (system.isDesktop || system.isAndroid)
         _appSettingToggle(
           title: (l) => l.autoLaunch,
           select: (state) => state.autoLaunch,
           update: (state, value) => state.copyWith(autoLaunch: value),
         ),
+      if (system.isDesktop)
         _appSettingToggle(
           title: (l) => l.silentLaunch,
           select: (state) => state.silentLaunch,
           update: (state, value) => state.copyWith(silentLaunch: value),
         ),
-      ],
       _appSettingToggle(
         title: (l) => l.autoRun,
         select: (state) => state.autoRun,

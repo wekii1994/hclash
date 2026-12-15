@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:fl_clash/common/app_data.dart';
+import 'package:fl_clash/providers/app_data.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -37,11 +37,11 @@ void main() {
       '"domain":"example.com","host":"a.example.com","node":"HK",'
       '"direct":false,"up":40,"down":2}]}',
     );
-    expect((await Service().headUsage())?.file, '1796556672021.json');
+    expect(await Service().listUsage(), ['1796556672021.json']);
 
     await clearAppData();
 
-    expect(await Service().headUsage(), isNull);
+    expect(await Service().listUsage(), isEmpty);
     expect(spool.existsSync(), isFalse);
   });
 }

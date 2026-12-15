@@ -1,9 +1,13 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/models/usage_period.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:path/path.dart' show basename;
 
 part 'generated/usage.g.dart';
 
@@ -12,6 +16,9 @@ const usageHostsPerDay = 1000;
 /// A slice is about 4 ms of statements built on the UI isolate; a batch of
 /// tens of thousands of entries is stored a slice at a time.
 const usageIngestSlice = 200;
+
+/// Concord's `CORE_NAME`, the app of the connections the Core opens itself.
+const _concordCoreName = 'concord';
 
 const _openDayMark = 'openDay';
 const _batchMark = 'batch';
@@ -40,8 +47,7 @@ class UsageSample {
   final int down;
 }
 
-/// A calendar day as `yyyymmdd`, in the zone the traffic was recorded in.
-int usageDay(DateTime time) => time.year * 10000 + time.month * 100 + time.day;
+typedef UsageStored = ({int id, List<UsageSample> samples});
 
 class UsageSum {
   const UsageSum({
@@ -140,6 +146,15 @@ class UsageDatabase extends _$UsageDatabase {
   @override
   int get schemaVersion => 1;
 
+  String get _ownApp => system.isAndroid
+      ? globalState.packageInfo.packageName
+      : basename(Platform.resolvedExecutable);
+
+  late final Expression<String> _app = usageRecords.app.caseMatch(
+    when: {const Constant(_concordCoreName): Constant(_ownApp)},
+    orElse: usageRecords.app,
+  );
+
   static LazyDatabase _openConnection() {
     return LazyDatabase(() async {
       return NativeDatabase.createInBackground(
@@ -154,64 +169,82 @@ class UsageDatabase extends _$UsageDatabase {
 
   /// Adds a batch once: one that was stored but never acknowledged comes again
   /// under the same [batch].
-  Future<void> ingest(int batch, List<UsageSample> samples) {
+  Future<void> ingest(int batch, List<UsageSample> samples) =>
+      ingestAll([(id: batch, samples: samples)]);
+
+  /// Adds [batches], oldest first, in one transaction. Those stored but not
+  /// dropped come again with the newest of them still among them, so everything
+  /// up to the one marked as stored last is skipped.
+  Future<void> ingestAll(List<UsageStored> batches) {
     return transaction(() async {
-      if (samples.isEmpty || batch == await _mark(_batchMark)) {
+      final stored = await _mark(_batchMark);
+      final seen = batches.indexWhere((batch) => batch.id == stored);
+      final added = batches
+          .skip(seen + 1)
+          .where((batch) => batch.samples.isNotEmpty)
+          .toList();
+      if (added.isEmpty) {
         return;
       }
+      int? earliest;
       var latest = 0;
-      for (var from = 0; from < samples.length; from += usageIngestSlice) {
-        final slice = samples.skip(from).take(usageIngestSlice);
-        await this.batch((writes) {
-          for (final sample in slice) {
-            final time = sample.slot.toLocal();
-            final day = usageDay(time);
-            if (day > latest) {
-              latest = day;
+      for (final batch in added) {
+        final samples = batch.samples;
+        for (var from = 0; from < samples.length; from += usageIngestSlice) {
+          final slice = samples.skip(from).take(usageIngestSlice);
+          await this.batch((writes) {
+            for (final sample in slice) {
+              final day = _add(writes, sample);
+              earliest = min(earliest ?? day, day);
+              latest = max(latest, day);
             }
-            final up = Constant(sample.up);
-            final down = Constant(sample.down);
-            writes.insert(
-              usageHours,
-              UsageHoursCompanion.insert(
-                day: day,
-                hour: time.hour,
-                direct: sample.direct,
-                up: sample.up,
-                down: sample.down,
-              ),
-              onConflict: DoUpdate<$UsageHoursTable, UsageHourRow>(
-                (old) => UsageHoursCompanion.custom(
-                  up: old.up + up,
-                  down: old.down + down,
-                ),
-              ),
-            );
-            writes.insert(
-              usageRecords,
-              UsageRecordsCompanion.insert(
-                day: day,
-                app: sample.app,
-                domain: sample.domain,
-                host: sample.host,
-                node: sample.direct ? 'DIRECT' : sample.node,
-                direct: sample.direct,
-                up: sample.up,
-                down: sample.down,
-              ),
-              onConflict: DoUpdate<$UsageRecordsTable, UsageRecordRow>(
-                (old) => UsageRecordsCompanion.custom(
-                  up: old.up + up,
-                  down: old.down + down,
-                ),
-              ),
-            );
-          }
-        });
+          });
+        }
       }
-      await _setMark(_batchMark, batch);
-      await _closeDaysBefore(latest);
+      await _setMark(_batchMark, added.last.id);
+      await _closeDaysBefore(latest, earliest: earliest!);
     });
+  }
+
+  int _add(Batch writes, UsageSample sample) {
+    final time = sample.slot.toLocal();
+    final day = usageDay(time);
+    final up = Constant(sample.up);
+    final down = Constant(sample.down);
+    writes.insert(
+      usageHours,
+      UsageHoursCompanion.insert(
+        day: day,
+        hour: time.hour,
+        direct: sample.direct,
+        up: sample.up,
+        down: sample.down,
+      ),
+      onConflict: DoUpdate<$UsageHoursTable, UsageHourRow>(
+        (old) =>
+            UsageHoursCompanion.custom(up: old.up + up, down: old.down + down),
+      ),
+    );
+    writes.insert(
+      usageRecords,
+      UsageRecordsCompanion.insert(
+        day: day,
+        app: sample.app,
+        domain: sample.domain,
+        host: sample.host,
+        node: sample.direct ? 'DIRECT' : sample.node,
+        direct: sample.direct,
+        up: sample.up,
+        down: sample.down,
+      ),
+      onConflict: DoUpdate<$UsageRecordsTable, UsageRecordRow>(
+        (old) => UsageRecordsCompanion.custom(
+          up: old.up + up,
+          down: old.down + down,
+        ),
+      ),
+    );
+    return day;
   }
 
   Future<bool> recorded() async =>
@@ -249,9 +282,9 @@ class UsageDatabase extends _$UsageDatabase {
 
   static final _likeWildcard = RegExp(r'[\\%_]');
 
-  GeneratedColumn<String> _nameOf(UsageDimension dimension) {
+  Expression<String> _nameOf(UsageDimension dimension) {
     return switch (dimension) {
-      UsageDimension.app => usageRecords.app,
+      UsageDimension.app => _app,
       UsageDimension.domain => usageRecords.domain,
       UsageDimension.host => usageRecords.host,
       UsageDimension.node => usageRecords.node,
@@ -350,8 +383,8 @@ class UsageDatabase extends _$UsageDatabase {
 
   /// A host is judged only once its day is over, so one that grows late in the
   /// day is not folded early.
-  Future<void> _closeDaysBefore(int latest) async {
-    final open = await _mark(_openDayMark) ?? latest;
+  Future<void> _closeDaysBefore(int latest, {required int earliest}) async {
+    final open = await _mark(_openDayMark) ?? earliest;
     if (latest < open) {
       return;
     }

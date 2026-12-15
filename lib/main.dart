@@ -13,10 +13,13 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 
 import 'application.dart';
 import 'bootstrap.dart';
-import 'common/app_data.dart';
+import 'plugins/app.dart';
+import 'providers/app_data.dart';
 import 'common/common.dart';
 import 'common/preferences_store.dart';
 import 'common/window.dart';
+import 'providers/http.dart';
+import 'state.dart';
 
 void main() {
   runZonedGuarded(
@@ -37,11 +40,14 @@ void main() {
       };
       try {
         await RustLib.init();
-        final version = await system.init();
+        final version = await system.init(() => app!.getDeviceInfo());
         final container = await bootstrap.init(version);
         await FlClashHttpOverrides.trustCoreRoots();
         HttpOverrides.global = FlClashHttpOverrides(container);
-        request.attach(container.read);
+        request.attach(
+          proxyFor: (uri) => FlClashHttpOverrides.findProxyFor(container, uri),
+          userAgent: () => globalState.ua,
+        );
         runApp(buildAppRoot(container));
       } catch (e, s) {
         runApp(initFailureApp(e, s));

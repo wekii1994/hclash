@@ -16,9 +16,8 @@ const _runningGlyphs = [
 const _runningGradients = {'fill': 'face', 'sheen': 'sheen', 'pearl': 'pearl'};
 const _serviceIcon = 'android/service/src/main/res/drawable/ic_service.xml';
 
-// Glyph heights of the icons on main, which every output keeps: the phone
-// adaptive foreground in dp of its 108 dp canvas, the TV foreground and TV
-// launcher rasters likewise, and the Play Store image in px of 512.
+// Phone and TV glyph heights use dp on a 108 dp canvas. The phone glyph must
+// fit inside the 66 dp safe circle. The Play Store height uses px on a 512 px canvas.
 const _bareGlyphHeightShare = 0.982;
 const _phoneGlyphDp = 45.69;
 const _tvGlyphDp = 70.12;
@@ -28,7 +27,6 @@ const _touchIconPx = 180.0;
 const _adaptiveDp = 108.0;
 const _adaptiveVisibleDp = 72.0;
 const _artPx = 720;
-const _platePx = 432;
 
 const _densities = {
   'mdpi': 1.0,
@@ -83,14 +81,7 @@ Future<void> main() async {
       ),
     );
 
-    await out.webp(
-      '$_res/drawable-xxxhdpi/ic_launcher_plate.webp',
-      icon.document(
-        _platePx,
-        _platePx,
-        icon.plateFill(0, 0, _platePx.toDouble()),
-      ),
-    );
+    _writePlate('$_res/drawable/ic_launcher_plate.xml', icon);
     await out.webp(
       '$_res/drawable-xxxhdpi/ic_launcher_art.webp',
       icon.artDocument(_artPx),
@@ -236,6 +227,49 @@ void _writeInset(String path, _AppIcon icon, double glyphDp) {
     '    android:inset="${_fixed(inset, 4)}%" />\n',
   );
   stdout.writeln('Generated $path');
+}
+
+void _writePlate(String path, _AppIcon icon) {
+  File(path).writeAsStringSync(
+    '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+    '    xmlns:aapt="http://schemas.android.com/aapt"\n'
+    '    android:width="108dp"\n'
+    '    android:height="108dp"\n'
+    '    android:viewportWidth="240"\n'
+    '    android:viewportHeight="240">\n'
+    '${icon.plateGradients.map(_platePath).join()}'
+    '</vector>\n',
+  );
+  stdout.writeln('Generated $path');
+}
+
+String _platePath(String gradient) {
+  String attribute(String element, String name) =>
+      RegExp('\\s$name="([^"]+)"').firstMatch(element)![1]!;
+  final tag = RegExp('<[^>]*>').firstMatch(gradient)![0]!;
+  final linear = tag.startsWith('<linearGradient');
+  final geometry = linear
+      ? const {'startX': 'x1', 'startY': 'y1', 'endX': 'x2', 'endY': 'y2'}
+      : const {'centerX': 'cx', 'centerY': 'cy', 'gradientRadius': 'r'};
+  String item(String stop) {
+    final alpha = (double.parse(attribute(stop, 'stop-opacity')) * 255).round();
+    final color =
+        '${alpha.toRadixString(16).padLeft(2, '0')}'
+                '${attribute(stop, 'stop-color').substring(1)}'
+            .toUpperCase();
+    return '                <item android:offset="${attribute(stop, 'offset')}" '
+        'android:color="#$color" />\n';
+  }
+
+  return '    <path android:pathData="M0,0h240v240h-240z">\n'
+      '        <aapt:attr name="android:fillColor">\n'
+      '            <gradient\n'
+      '                android:type="${linear ? 'linear' : 'radial'}"\n'
+      '${geometry.entries.map((entry) => '                android:${entry.key}="${attribute(tag, entry.value)}"').join('\n')}>\n'
+      '${RegExp(r'<stop [^>]*>').allMatches(gradient).map((stop) => item(stop[0]!)).join()}'
+      '            </gradient>\n'
+      '        </aapt:attr>\n'
+      '    </path>\n';
 }
 
 void _writeMonochrome(String path, _AppIcon icon) {
@@ -407,6 +441,16 @@ final class _AppIcon {
   final double radius;
   final double glyphScale;
   final _Gradient face;
+
+  List<String> get plateGradients {
+    final fill = RegExp(
+      r'<g id="plate-fill">[\s\S]*?</g>',
+    ).firstMatch(defs)![0]!;
+    return [
+      for (final use in RegExp(r'url\(#(\w+)\)').allMatches(fill))
+        _gradient(use[1]!).firstMatch(defs)![0]!,
+    ];
+  }
 
   _Gradient get rawFace {
     math.Point<double> unscale(math.Point<double> p) => math.Point(

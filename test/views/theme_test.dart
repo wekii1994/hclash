@@ -15,6 +15,7 @@ import 'package:fl_clash/views/theme_page_scale.dart';
 import 'package:fl_clash/views/theme_preview.dart';
 import 'package:fl_clash/views/theme_text_scale.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -292,6 +293,24 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(readTheme().sidebarBlur, isTrue);
+    });
+  });
+
+  group('filled prefix icons', () {
+    testWidgets('start off, and the toggle turns them on and back', (
+      tester,
+    ) async {
+      await pumpThemeView(tester);
+      final toggle = find.text('Filled icons');
+
+      expect(readTheme().filledPrefixIcons, isFalse);
+      expect(toggle, findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(readTheme().filledPrefixIcons, isTrue);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(readTheme().filledPrefixIcons, isFalse);
     });
   });
 
@@ -705,6 +724,65 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('drops the shadow of the held text scale lens onto the card '
+        'under it', (tester) async {
+      const size = Size(400, 860);
+      container.read(viewSizeProvider.notifier).value = size;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final key = GlobalKey();
+      debugDisableShadows = false;
+      try {
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: UncontrolledProviderScope(
+              container: container,
+              child: const TestApp(
+                liquidGlass: LiquidGlassQuality.ultra,
+                themeMode: ThemeMode.light,
+                child: ThemeView(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final control = find.byType(SegmentedControl<bool>);
+        await tester.scrollUntilVisible(
+          control,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await Scrollable.ensureVisible(tester.element(control), alignment: 0.4);
+        await tester.pumpAndSettle();
+        final box = tester.getRect(control);
+        final thumb = box.left + box.width / 4;
+        final gesture = await tester.startGesture(Offset(thumb, box.center.dy));
+        await tester.pumpAndSettle();
+
+        final image =
+            (key.currentContext!.findRenderObject()! as RenderRepaintBoundary)
+                .toImageSync();
+        await tester.runAsync(() async {
+          final bytes = (await image.toByteData())!;
+          final y = (box.bottom + segmentedControlOverhangY + 2).round();
+          int redAt(double x) =>
+              bytes.getUint8((y * image.width + x.round()) * 4);
+          expect(
+            redAt(box.right - box.width / 4) - redAt(thumb),
+            greaterThan(6),
+          );
+        });
+        image.dispose();
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+      } finally {
+        debugDisableShadows = true;
+      }
+    });
   });
 
   group('page scale', () {
@@ -716,6 +794,12 @@ void main() {
       await pumpThemeView(tester);
 
       final pageScaleItem = find.byType(ThemePageScaleItem);
+      await tester.scrollUntilVisible(
+        pageScaleItem,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       expect(
         find.descendant(of: pageScaleItem, matching: find.text('85%')),
         findsOneWidget,

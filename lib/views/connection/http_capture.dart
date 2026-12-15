@@ -9,6 +9,8 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'requests_memory.dart';
+
 bool httpCapturing(PatchClashConfig state) => state.mitm.capturesHttp;
 
 /// No listed host and no module to list one: capture records nothing.
@@ -25,10 +27,8 @@ List<PopupMenuItem> httpCaptureMenuItems(
   WidgetRef ref,
   AppLocalizations appLocalizations, {
   required Mitm mitm,
-  required bool isAndroid,
 }) {
-  final limit = mitm.captureLimit(isAndroid: isAndroid);
-  final options = mitmCaptureOptions(isAndroid: isAndroid);
+  final limit = mitm.captureLimit;
   return [
     PopupMenuItem(
       label: appLocalizations.turnOn,
@@ -47,9 +47,9 @@ List<PopupMenuItem> httpCaptureMenuItems(
       subtitle: '$limit',
       subItems: [
         for (final option
-            in options.contains(limit)
-                ? options
-                : ([...options, limit]..sort()))
+            in mitmCaptureOptions.contains(limit)
+                ? mitmCaptureOptions
+                : ([...mitmCaptureOptions, limit]..sort()))
           PopupMenuItem(
             label: '$option',
             checked: option == limit,
@@ -82,12 +82,14 @@ class HttpSegmentController {
   }) : _ref = ref,
        _httpQuery = httpQuery,
        _isMounted = isMounted {
+    rememberFilters(ref, RequestsSegment.http, filters);
     feed.addListener(_offer);
     _capturingSubscription = _ref.listenManual(
       patchClashConfigProvider.select(httpCapturing),
       (_, capturing) {
         if (!capturing) {
           selected.value = null;
+          feed.reset();
           feed.hovered = false;
         }
       },

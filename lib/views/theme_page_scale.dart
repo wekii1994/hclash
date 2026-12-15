@@ -21,10 +21,13 @@ class _ThemePageScaleItemState extends ConsumerState<ThemePageScaleItem> {
   double? _draft;
 
   void _update(double scale) {
+    final normalized = scale.isFinite
+        ? scale.clamp(minPageScale, maxPageScale).toDouble()
+        : defaultPageScale;
     setState(() => _draft = null);
     ref
         .read(themeSettingProvider.notifier)
-        .update((state) => state.copyWith(pageScale: scale));
+        .update((state) => state.copyWith(pageScale: normalized));
   }
 
   Future<void> _showCustomInputDialog(
@@ -61,6 +64,92 @@ class _ThemePageScaleItemState extends ConsumerState<ThemePageScaleItem> {
     }
   }
 
+  Widget _buildHeaderRow(
+    BuildContext context, {
+    required double scale,
+    required String percent,
+    required SurfaceLevel level,
+  }) {
+    final colorScheme = context.colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Text(
+            context.appLocalizations.pageScaleDesc,
+            style: AppTextStyle.subheadline
+                .of(context)
+                .copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(width: 12),
+        ElasticPress(
+          child: GestureDetector(
+            onTap: () => _showCustomInputDialog(context, scale),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: ShapeDecoration(
+                color: level.next.colorOf(colorScheme),
+                shape: AppShape.full,
+              ),
+              child: Text(
+                percent,
+                style: AppTextStyle.subheadline
+                    .of(context, emphasized: true)
+                    .copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSliderRow(
+    BuildContext context, {
+    required double scale,
+    required String percent,
+    required int divisions,
+  }) {
+    final colorScheme = context.colorScheme;
+    return Row(
+      spacing: 12,
+      children: [
+        ExcludeSemantics(
+          child: Text(
+            '${(minPageScale * 100).round()}%',
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+        ),
+        Expanded(
+          child: Slider(
+            min: minPageScale,
+            max: maxPageScale,
+            divisions: divisions,
+            value: scale,
+            label: percent,
+            onChanged: (value) => setState(() => _draft = value),
+            onChangeEnd: (value) => _update((value * 100).round() / 100),
+          ),
+        ),
+        ExcludeSemantics(
+          child: Text(
+            '${(maxPageScale * 100).round()}%',
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
@@ -68,7 +157,10 @@ class _ThemePageScaleItemState extends ConsumerState<ThemePageScaleItem> {
     final pageScale = ref.watch(
       themeSettingProvider.select((state) => state.pageScale),
     );
-    final scale = _draft ?? pageScale;
+    final rawScale = _draft ?? pageScale;
+    final scale = rawScale.isFinite
+        ? rawScale.clamp(minPageScale, maxPageScale).toDouble()
+        : defaultPageScale;
     final percent = '${(scale * 100).round()}%';
     final level = context.raisedSurfaceLevel;
     final divisions = ((maxPageScale - minPageScale) / ThemePageScaleItem._step)
@@ -100,80 +192,18 @@ class _ThemePageScaleItemState extends ConsumerState<ThemePageScaleItem> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        appLocalizations.pageScaleDesc,
-                        style: AppTextStyle.subheadline
-                            .of(context)
-                            .copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    ElasticPress(
-                      child: GestureDetector(
-                        onTap: () => _showCustomInputDialog(context, scale),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: ShapeDecoration(
-                            color: level.next.colorOf(colorScheme),
-                            shape: AppShape.full,
-                          ),
-                          child: Text(
-                            percent,
-                            style: AppTextStyle.subheadline
-                                .of(context, emphasized: true)
-                                .copyWith(
-                                  color: colorScheme.onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                _buildHeaderRow(
+                  context,
+                  scale: scale,
+                  percent: percent,
+                  level: level,
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  spacing: 12,
-                  children: [
-                    ExcludeSemantics(
-                      child: Text(
-                        '${(minPageScale * 100).round()}%',
-                        style: AppTextStyle.footnote
-                            .of(context)
-                            .copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        min: minPageScale,
-                        max: maxPageScale,
-                        divisions: divisions,
-                        value: scale,
-                        label: percent,
-                        onChanged: (value) => setState(() => _draft = value),
-                        onChangeEnd: (value) =>
-                            _update((value * 100).round() / 100),
-                      ),
-                    ),
-                    ExcludeSemantics(
-                      child: Text(
-                        '${(maxPageScale * 100).round()}%',
-                        style: AppTextStyle.footnote
-                            .of(context)
-                            .copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    ),
-                  ],
+                _buildSliderRow(
+                  context,
+                  scale: scale,
+                  percent: percent,
+                  divisions: divisions,
                 ),
               ],
             ),

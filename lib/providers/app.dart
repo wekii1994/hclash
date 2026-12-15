@@ -10,6 +10,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/app_icon.dart';
+import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,28 +38,20 @@ Future<bool> rootAccess(Ref ref) async {
   return app!.hasRootAccess();
 }
 
+/// Written by `SetupAction` alone. Never saved, so the next launch tries TUN
+/// again.
 @Riverpod(keepAlive: true)
-class AuthorizedTunEnable extends _$AuthorizedTunEnable
+class TunAuthorizationState extends _$TunAuthorizationState
     with AutoDisposeNotifierMixin {
   @override
-  TunAuthorizationState build() {
-    return TunAuthorizationState.none;
-  }
+  TunAuthorization build() => const TunUnasked();
 }
 
-/// Never saved, so the next launch tries TUN again.
+/// Written by `UpdateAction` alone.
 @Riverpod(keepAlive: true)
-class TunDisabledThisRun extends _$TunDisabledThisRun
-    with AutoDisposeNotifierMixin {
+class AppUpdateState extends _$AppUpdateState with AutoDisposeNotifierMixin {
   @override
-  bool build() => false;
-}
-
-@Riverpod(keepAlive: true)
-class UpdateDownloadState extends _$UpdateDownloadState
-    with AutoDisposeNotifierMixin {
-  @override
-  UpdateDownload? build() => null;
+  UpdateState build() => const UpdateIdle();
 }
 
 @Riverpod(keepAlive: true)
@@ -95,6 +88,20 @@ List<ConfigWarning> liveConfigWarnings(Ref ref) {
   return ref.watch(
     configWarningsStateProvider.select((items) => items.warnings),
   );
+}
+
+@riverpod
+List<List<ConfigWarning>> liveConfigWarningGroups(Ref ref) {
+  return ref.watch(liveConfigWarningsProvider).grouped;
+}
+
+typedef IgnoredInboundsNotice = ({int profileId, int count});
+
+/// What the last config built to be applied left out of its subscription.
+@Riverpod(keepAlive: true)
+class IgnoredInbounds extends _$IgnoredInbounds with AutoDisposeNotifierMixin {
+  @override
+  IgnoredInboundsNotice? build() => null;
 }
 
 @Riverpod(keepAlive: true)
@@ -324,14 +331,19 @@ class RunTime extends _$RunTime with AutoDisposeNotifierMixin {
   }
 }
 
-/// What the running Android service was started with: it builds the tunnel
-/// once, so a later change waits for a restart.
+typedef ServiceView = ({ServiceObservation? last, bool known, bool? animation});
+
 @Riverpod(keepAlive: true)
-class RunningVpnOptions extends _$RunningVpnOptions
-    with AutoDisposeNotifierMixin {
+class AndroidServiceView extends _$AndroidServiceView {
   @override
-  VpnOptions? build() {
-    return null;
+  ServiceView build() => (last: null, known: false, animation: null);
+
+  void display(ServiceObservation? value) {
+    state = (last: value ?? state.last, known: value != null, animation: null);
+  }
+
+  void animate(bool running) {
+    state = (last: state.last, known: state.known, animation: running);
   }
 }
 
@@ -467,14 +479,20 @@ class DelayDataSource extends _$DelayDataSource with AutoDisposeNotifierMixin {
     return {};
   }
 
+  void setDelay(Delay delay) => setDelays([delay]);
+
   /// Publishes a live view, so a dependent that keeps the map must copy it.
-  void setDelay(Delay delay) {
+  void setDelays(Iterable<Delay> delays) {
     final delayMap = _ownedDelayMap();
-    if (delayMap[delay.url]?[delay.name] == delay.value) {
-      return;
+    var changed = false;
+    for (final delay in delays) {
+      if (delayMap[delay.url]?[delay.name] == delay.value) continue;
+      (delayMap[delay.url] ??= {})[delay.name] = delay.value;
+      changed = true;
     }
-    (delayMap[delay.url] ??= {})[delay.name] = delay.value;
-    value = _published = UnmodifiableMapView(delayMap);
+    if (changed) {
+      value = _published = UnmodifiableMapView(delayMap);
+    }
   }
 
   DelayMap _ownedDelayMap() {
@@ -689,6 +707,9 @@ class UpdatingKeys extends _$UpdatingKeys {
     return operation;
   }
 
+  bool isActive(String key, int operation) =>
+      _operations[key]?.contains(operation) ?? false;
+
   void stop(String key, int operation) {
     final operations = _operations[key];
     if (operations == null) {
@@ -759,9 +780,6 @@ List<Override> buildAppStateOverrides(AppState appState) {
     logsProvider.overrideWithBuild((_, _) => appState.logs),
     trafficsProvider.overrideWithBuild((_, _) => appState.traffics),
     totalTrafficProvider.overrideWithBuild((_, _) => appState.totalTraffic),
-    authorizedTunEnableProvider.overrideWithBuild(
-      (_, _) => appState.authorizedTunEnable,
-    ),
     systemUiOverlayStyleStateProvider.overrideWithBuild(
       (_, _) => appState.systemUiOverlayStyle,
     ),

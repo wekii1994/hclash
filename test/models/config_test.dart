@@ -295,25 +295,74 @@ void main() {
       );
     });
 
+    test(
+      'the desktop memory card defaults to breakdown and remembers trend',
+      () {
+        expect(AppSettingProps.fromJson({}).memoryTrend, isFalse);
+        final saved = roundTrip(
+          const AppSettingProps(memoryTrend: true).toJson,
+          AppSettingProps.fromJson,
+        );
+        expect(saved.memoryTrend, isTrue);
+      },
+    );
+
     test('the status card keeps its style and its exit address choice, and a '
-        'style this version does not know falls back to the classic one', () {
+        'style this version does not know falls back to the default one', () {
       final defaults = AppSettingProps.fromJson({});
-      expect(defaults.statusCardStyle, StatusCardStyle.classic);
+      expect(defaults.statusCardStyle, StatusCardStyle.bloom);
       expect(defaults.statusCardExitAddress, isTrue);
       final restored = roundTrip(
         const AppSettingProps(
-          statusCardStyle: StatusCardStyle.bloom,
+          statusCardStyle: StatusCardStyle.classic,
           statusCardExitAddress: false,
         ).toJson,
         AppSettingProps.fromJson,
       );
-      expect(restored.statusCardStyle, StatusCardStyle.bloom);
+      expect(restored.statusCardStyle, StatusCardStyle.classic);
       expect(restored.statusCardExitAddress, isFalse);
       final salvaged = AppSettingProps.safeFromJson({
         'statusCardStyle': 'nonsense',
         'hideIp': true,
       });
-      expect(salvaged.statusCardStyle, StatusCardStyle.classic);
+      expect(salvaged.statusCardStyle, StatusCardStyle.bloom);
+      expect(salvaged.hideIp, isTrue);
+    });
+
+    test('the requests page keeps what was picked on it, and an older config '
+        'opens it as before', () {
+      expect(
+        AppSettingProps.fromJson({}).requestsView,
+        const RequestsViewProps(),
+      );
+      const view = RequestsViewProps(
+        segment: RequestsSegment.dns,
+        filters: {
+          RequestsSegment.connections: RecordFilterProps(
+            status: 'active',
+            order: ConnectionOrder.speed,
+            conditions: [
+              ConditionProps(
+                field: 'host',
+                value: 'ads',
+                excludes: true,
+                match: ConditionMatch.equals,
+              ),
+            ],
+            facets: [FacetProps(kind: RecordFacetKind.app, value: 'curl')],
+          ),
+        },
+      );
+      final restored = roundTrip(
+        const AppSettingProps(requestsView: view).toJson,
+        AppSettingProps.fromJson,
+      );
+      expect(restored.requestsView, view);
+      final salvaged = AppSettingProps.safeFromJson({
+        'requestsView': {'segment': 'nonsense'},
+        'hideIp': true,
+      });
+      expect(salvaged.requestsView.segment, RequestsSegment.connections);
       expect(salvaged.hideIp, isTrue);
     });
 
@@ -617,39 +666,20 @@ void main() {
         expect(trusted, isNot(contains('decrypt-untrusted')));
       });
 
-      test('bounds what decryption holds with the keys the Core reads', () {
-        final limits =
-            defaultMitm.coreJson(const MitmRules())['limits']
-                as Map<String, Object?>;
-
-        expect(limits['max-body-size'], 4 << 20);
+      test('leaves every limit to the Core until the user picks one', () {
         expect(
-          {
-            'max-body-size',
-            'body-buffer',
-            'certificate-cache',
-            'max-sessions',
-            'script-concurrency',
-            'script-memory',
-            'capture-entries',
-            'capture-bytes',
-          }.containsAll(limits.keys),
-          isTrue,
+          defaultMitm.coreJson(const MitmRules()),
+          isNot(contains('limits')),
         );
       });
 
-      test('the capture limit reaches the Core among the limits', () {
+      test('sends the capture limit the user picked, and no other', () {
         final json = const Mitm(
           captureEntries: 5000,
         ).coreJson(const MitmRules());
 
         expect(json, isNot(contains('capture-entries')));
-        expect((json['limits'] as Map)['capture-entries'], 5000);
-        expect(
-          (defaultMitm.coreJson(const MitmRules())['limits']
-              as Map)['capture-entries'],
-          2000,
-        );
+        expect(json['limits'], {'capture-entries': 5000});
       });
 
       test('decrypts with any CA for the LAN', () {
@@ -910,7 +940,7 @@ void main() {
     test('reaches the Core through the config patch', () {
       final patch = _patchOf(open.copyWith(secret: 'abc'));
 
-      expect(patch.secret, 'abc');
+      expect(patch.host?.secret, 'abc');
       expect(patch.toJson()['secret'], 'abc');
     });
   });

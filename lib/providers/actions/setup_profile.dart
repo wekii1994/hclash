@@ -1,10 +1,12 @@
 part of '../action.dart';
 
 typedef BuiltProfile = ({
+  String? via,
   String yaml,
   String md5,
   ConfigCounts counts,
   SetupBase? base,
+  int ignoredInbounds,
 });
 
 class _SetupProfileBuilder {
@@ -18,24 +20,25 @@ class _SetupProfileBuilder {
 
   Future<BuiltProfile> build({
     required SetupState setupState,
-    required PatchClashConfig patchConfig,
+    required ConfigInputs inputs,
   }) async {
     final core = _core();
     final profileId = setupState.profileId;
     final defaultUA = globalState.packageInfo.ua;
-    final networkSetting = _ref.read(
-      networkSettingProvider.select(
-        (state) => (
-          appendSystemDns: state.appendSystemDns,
-          bypassPrivateRoute: state.bypassPrivateRoute,
-          authentication: state.authentication,
-        ),
-      ),
-    );
     final isCustom = setupState.profileType == ProfileType.custom;
     final scriptContent = isCustom ? null : await setupState.script?.content;
+    final full =
+        inputs.tailscale.enable &&
+        setupState.overrides.tailscaleDialerProxy != null;
+    if (full &&
+        !isCustom &&
+        (setupState.script != null && scriptContent == null ||
+            _ref.read(profileProvider(profileId))?.scriptId !=
+                setupState.script?.id)) {
+      throw StateError('Missing profile script');
+    }
     final hasScript = scriptContent?.isNotEmpty == true;
-    final profileBase = profileId != null && !isCustom && !hasScript
+    final profileBase = profileId != null && !isCustom && !hasScript && !full
         ? await core.getProfileBase(profileId)
         : null;
     Map<String, dynamic> rawConfig = isCustom
@@ -47,11 +50,17 @@ class _SetupProfileBuilder {
             ),
           }
         : profileBase?.base.config ??
-              (profileId == null ? {} : await core.readConfig(profileId));
+              (profileId == null
+                  ? {}
+                  : await core.readConfig(profileId, requiredContent: full));
     final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
     final rules = isCustom ? setupState.rules : <Rule>[];
+    var ignoredInbounds = 0;
     if (setupState.profileType == ProfileType.url) {
-      rawConfig = sanitizeSubscriptionConfig(rawConfig);
+      (config: rawConfig, :ignoredInbounds) = sanitizeSubscriptionConfig(
+        rawConfig,
+        trustInbounds: setupState.trustInbounds,
+      );
     }
     if (hasScript) {
       rawConfig = await handleEvaluate(scriptContent!, rawConfig);
@@ -74,13 +83,13 @@ class _SetupProfileBuilder {
         profilesPath: directory,
         profileId: profileId,
         rawConfig: rawConfig,
-        realPatchConfig: patchConfig,
+        realPatchConfig: inputs.patchConfig,
         overrides: setupState.overrides,
-        bypassPrivateRoute: networkSetting.bypassPrivateRoute,
-        appendSystemDns: networkSetting.appendSystemDns,
+        bypassPrivateRoute: inputs.bypassPrivateRoute,
+        appendSystemDns: inputs.appendSystemDns,
         addedRules: setupState.addedRules,
         defaultUA: defaultUA,
-        authentication: networkSetting.authentication.credentials,
+        authentication: inputs.authentication.credentials,
         exitTargets: setupState.exitTargets,
         outboundNames: switch ((profileId, profileBase)) {
           (final id?, final base?) when hasCustomExit => await _outboundNamesOf(
@@ -95,27 +104,26 @@ class _SetupProfileBuilder {
             : lastMatchTarget(profileBase.base.matchRules),
         safeMode: _ref.read(safeModeProvider),
         mitmModules: setupState.mitmModules,
-        tailscale: await _ref
-            .read(tailscaleSettingProvider)
-            .withDefaultHostname(
-              () => _ref.read(tailnetDefaultHostnameProvider.future),
-            ),
+        tailscale: await inputs.tailscale.withDefaultHostname(
+          () => _ref.read(tailnetDefaultHostnameProvider.future),
+        ),
         keepOverlay: profileBase != null,
       ),
     );
-    if (profileBase == null) {
-      return (yaml: res.yaml, md5: res.md5, counts: res.counts, base: null);
-    }
-    final (:base, :path) = profileBase;
+    final base = profileBase?.base;
     return (
       yaml: res.yaml,
-      md5: '${res.md5}${base.digest}'.toMd5(),
+      via: res.via,
+      md5: base == null ? res.md5 : '${res.md5}${base.digest}'.toMd5(),
       counts: (
-        groups: res.counts.groups + base.proxyGroups,
-        proxies: res.counts.proxies + base.proxies,
-        rules: res.counts.rules + base.rules,
+        groups: res.counts.groups + (base?.proxyGroups ?? 0),
+        proxies: res.counts.proxies + (base?.proxies ?? 0),
+        rules: res.counts.rules + (base?.rules ?? 0),
       ),
-      base: SetupBase(path: path, overlay: res.overlay ?? const {}),
+      base: profileBase == null
+          ? null
+          : SetupBase(path: profileBase.path, overlay: res.overlay ?? const {}),
+      ignoredInbounds: ignoredInbounds,
     );
   }
 
@@ -177,9 +185,7 @@ class _SetupProfileBuilder {
         continue;
       }
       final prepared = await clashProvidersAction.prepare(provider);
-      ruleProviders[prepared.label] = prepared.definition(
-        await prepared.corePath,
-      );
+      ruleProviders[prepared.label] = prepared.definition(await prepared.path);
     }
     return (proxies: proxies, rules: ruleProviders);
   }

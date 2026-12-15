@@ -112,6 +112,19 @@ void main() {
     container.listen(patchClashConfigProvider, (_, _) {});
   }
 
+  void openOnHttp() {
+    container.listen(appSettingProvider, (_, _) {});
+    container
+        .read(appSettingProvider.notifier)
+        .update(
+          (state) => state.copyWith(
+            requestsView: const RequestsViewProps(
+              segment: RequestsSegment.http,
+            ),
+          ),
+        );
+  }
+
   void capture({bool on = true}) => container
       .read(patchClashConfigProvider.notifier)
       .update(
@@ -204,12 +217,12 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    openOnHttp();
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: TestApp(
           child: RequestsView(
-            segment: RequestsSegment.http,
             httpQuery: ({before, since, required limit}) async {
               asked.add(since);
               return page;
@@ -228,11 +241,12 @@ void main() {
       version: 6,
       exchanges: [_summary(1, path: '/other')],
     );
+    asked.clear();
     container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
 
-    expect(asked.last, isNull);
+    expect(asked.first, isNull);
     expect(find.text('/other'), findsOneWidget);
     expect(find.text('/rewritten'), findsNothing);
 
@@ -255,12 +269,12 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      openOnHttp();
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
           child: TestApp(
             child: RequestsView(
-              segment: RequestsSegment.http,
               httpQuery: ({before, since, required limit}) async => page,
             ),
           ),
@@ -319,12 +333,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    openOnHttp();
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(
-          child: RequestsView(segment: RequestsSegment.http, httpQuery: _query),
-        ),
+        child: const TestApp(child: RequestsView(httpQuery: _query)),
       ),
     );
     await tester.pumpAndSettle();
@@ -334,15 +347,11 @@ void main() {
 
     final tabs = find.descendant(
       of: find.byType(DetailSheet),
-      matching: find.byType(SizedSegmentedControl<int>),
+      matching: find.byType(SegmentedControl<int>),
     );
     expect(tabs, findsOneWidget);
     expect(
-      tester
-          .getRect(
-            find.ancestor(of: tabs, matching: find.byType(Scrollable)).first,
-          )
-          .right,
+      tester.getRect(tabs).right,
       lessThanOrEqualTo(tester.getRect(find.byType(DetailSheet)).right),
     );
 
@@ -376,12 +385,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     container.read(viewSizeProvider.notifier).update((_) => _paneSize);
     tester.view.physicalSize = _paneSize;
+    openOnHttp();
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(
-          child: RequestsView(segment: RequestsSegment.http, httpQuery: _query),
-        ),
+        child: const TestApp(child: RequestsView(httpQuery: _query)),
       ),
     );
     await tester.pumpAndSettle();
@@ -427,12 +435,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    openOnHttp();
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(
-          child: RequestsView(segment: RequestsSegment.http, httpQuery: _query),
-        ),
+        child: const TestApp(child: RequestsView(httpQuery: _query)),
       ),
     );
     await tester.pumpAndSettle();
@@ -575,7 +582,7 @@ void main() {
     container.read(requestsProvider.notifier).addRequests([_connection()]);
     await pumpHttp(tester);
 
-    expect(find.text('Select a request'), findsOneWidget);
+    expect(find.text('Capture overview'), findsOneWidget);
     await tester.tap(find.text('/ok'));
     await tester.pumpAndSettle();
 
@@ -618,7 +625,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(MitmExchangeView), findsNothing);
-    expect(find.text('Select a request'), findsOneWidget);
+    expect(find.text('Capture overview'), findsOneWidget);
 
     await teardownView(tester);
   });
@@ -650,7 +657,7 @@ void main() {
 
     expect(find.text('/other'), findsOneWidget);
     expect(find.byType(MitmExchangeView), findsNothing);
-    expect(find.text('Select a request'), findsOneWidget);
+    expect(find.text('Capture overview'), findsOneWidget);
 
     await teardownView(tester);
   });
@@ -774,12 +781,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    openOnHttp();
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(
-          child: RequestsView(segment: RequestsSegment.http, httpQuery: _query),
-        ),
+        child: const TestApp(child: RequestsView(httpQuery: _query)),
       ),
     );
     await tester.pumpAndSettle();

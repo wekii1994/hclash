@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/app_ports.dart';
 import 'package:fl_clash/common/cidr.dart';
@@ -504,15 +506,15 @@ void main() {
       return (container: started, dock: dock);
     }
 
-    test('keeps the proxies item from the saved profile to the first groups, '
-        'although init ends before the core reports any', () async {
+    test('keeps the proxies item from the saved profile until init ends, by '
+        'which time the groups are in', () async {
       final run = startUp();
       expect(run.dock.single, contains(PageLabel.proxies));
 
       await pumpEventQueue();
-      run.container.read(initProvider.notifier).value = true;
-      await pumpEventQueue();
       run.container.read(groupsProvider.notifier).value = [group('Proxy')];
+      await pumpEventQueue();
+      run.container.read(initProvider.notifier).value = true;
       await pumpEventQueue();
 
       expect(
@@ -520,6 +522,19 @@ void main() {
         isTrue,
       );
       expect(run.dock.last, run.dock.first);
+    });
+
+    test('drops the proxies item when init ends without any group', () async {
+      final run = startUp();
+
+      await pumpEventQueue();
+      run.container.read(initProvider.notifier).value = true;
+      await pumpEventQueue();
+
+      expect(run.dock.map((items) => items.contains(PageLabel.proxies)), [
+        true,
+        false,
+      ]);
     });
 
     test('never shows the proxies item in direct mode', () async {
@@ -538,15 +553,16 @@ void main() {
     });
 
     test('a rejected config, for which the core reports only the hidden '
-        'GLOBAL, hides the proxies item in rule mode', () async {
+        'GLOBAL, hides the proxies item in rule mode once init ends', () async {
       final run = startUp();
 
-      await pumpEventQueue();
-      run.container.read(initProvider.notifier).value = true;
       await pumpEventQueue();
       run.container.read(groupsProvider.notifier).value = [
         group('GLOBAL', hidden: true),
       ];
+      await pumpEventQueue();
+      expect(run.dock.last, contains(PageLabel.proxies));
+      run.container.read(initProvider.notifier).value = true;
       await pumpEventQueue();
 
       expect(run.dock.map((items) => items.contains(PageLabel.proxies)), [
@@ -620,6 +636,27 @@ void main() {
     expect(container.read(navigationStateProvider).currentIndex, 0);
   });
 
+  test('home pages keep desktop stacks only while the destination exists', () {
+    container.listen(homePagesProvider, (_, _) {});
+    final stacks = container.read(stackedDestinationsProvider.notifier);
+    container
+        .read(appSettingProvider.notifier)
+        .update((state) => state.copyWith(openLogs: true));
+    stacks.setStacked(PageLabel.logs, true);
+    stacks.setStacked(PageLabel.tools, true);
+    container.read(viewSizeProvider.notifier).value = const Size(500, 800);
+    List<PageLabel> pages() => [
+      for (final item in container.read(homePagesProvider).value) item.label,
+    ];
+    expect(pages(), contains(PageLabel.logs));
+    expect(pages().where((label) => label == PageLabel.tools), hasLength(1));
+    container
+        .read(appSettingProvider.notifier)
+        .update((state) => state.copyWith(openLogs: false));
+    expect(pages(), isNot(contains(PageLabel.logs)));
+    expect(container.read(stackedDestinationsProvider), {PageLabel.tools});
+  });
+
   test('requests joins the mobile bar only while HTTP is captured, and '
       'stays in the desktop sidebar either way', () {
     container
@@ -669,6 +706,48 @@ void main() {
           reason: reason,
         );
       }
+    }
+  });
+
+  test('usage leaves the desktop sidebar for the tools list while traffic '
+      'statistics are off', () {
+    final subscription = container.listen(
+      currentNavigationItemsStateProvider,
+      (_, _) {},
+    );
+    addTearDown(subscription.close);
+    List<PageLabel> bar() => [
+      for (final item in subscription.read().value) item.label,
+    ];
+    List<PageLabel> tools() => [
+      for (final item
+          in container.read(moreToolsSelectorStateProvider).navigationItems)
+        item.label,
+    ];
+    container.read(currentPageLabelProvider.notifier).toPage(PageLabel.usage);
+
+    for (final recording in [true, false, true]) {
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(trafficStatistics: recording));
+      final reason = 'recording: $recording';
+
+      container
+          .read(viewSizeProvider.notifier)
+          .update((_) => const Size(1200, 800));
+      expect(bar().contains(PageLabel.usage), recording, reason: reason);
+      expect(tools().contains(PageLabel.usage), !recording, reason: reason);
+      expect(
+        container.read(shownPageLabelProvider),
+        recording ? PageLabel.usage : PageLabel.dashboard,
+        reason: reason,
+      );
+
+      container
+          .read(viewSizeProvider.notifier)
+          .update((_) => Size(maxMobileWidth.toDouble(), 800));
+      expect(bar(), isNot(contains(PageLabel.usage)), reason: reason);
+      expect(tools(), contains(PageLabel.usage), reason: reason);
     }
   });
 
@@ -801,8 +880,8 @@ void main() {
           ),
         );
     container
-        .read(authorizedTunEnableProvider.notifier)
-        .update((_) => TunAuthorizationState.authorized);
+        .read(tunAuthorizationStateProvider.notifier)
+        .update((_) => TunGrant(null));
 
     final proxy = container.read(proxyStateProvider);
     expect(proxy.isStart, isTrue);
@@ -847,8 +926,8 @@ void main() {
           (state) => state.copyWith(tun: state.tun.copyWith(enable: true)),
         );
     scoped
-        .read(authorizedTunEnableProvider.notifier)
-        .update((_) => TunAuthorizationState.authorized);
+        .read(tunAuthorizationStateProvider.notifier)
+        .update((_) => TunGrant(null));
     scoped
         .read(vpnSettingProvider.notifier)
         .update((state) => state.copyWith(enable: true, systemProxy: true));
@@ -906,13 +985,13 @@ void main() {
 
     final host = scopedWith(
       safeMode: false,
-    ).read(sharedStateProvider).setupParams!.host!;
+    ).read(sharedStateProvider).setupParams.host!;
     expect(host['externalController'], '127.0.0.1:9090');
     expect(host['secret'], 's');
     expect(host['hostCredential'], 'h:s');
     final safe = scopedWith(
       safeMode: true,
-    ).read(sharedStateProvider).setupParams!.host!;
+    ).read(sharedStateProvider).setupParams.host!;
     expect(safe['externalController'], '');
     expect(safe['hostCredential'], 'h:s');
   });
@@ -1389,6 +1468,36 @@ void main() {
     );
   });
 
+  test(
+    'shared state serializes a fully excluded module route as empty',
+    () async {
+      loadAppLocalizations(const Locale('en'));
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          mitmModuleNetworkProvider.overrideWith(
+            (ref) async => const MitmNetwork(
+              routeExcludeAddress: MitmListEdit(before: ['::/0']),
+            ),
+          ),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      scoped
+          .read(patchClashConfigProvider.notifier)
+          .update(
+            (state) =>
+                state.copyWith.tun(routeExcludeAddress: const ['0.0.0.0/0']),
+          );
+      await scoped.read(vpnOptionsProvider.future);
+      final state =
+          json.decode(json.encode(scoped.read(sharedStateProvider))) as Map;
+      final options = state['vpnOptions'] as Map;
+      expect(options['routes'], isEmpty);
+      expect(options.containsKey('routeAddress'), isFalse);
+    },
+  );
+
   test('modules add their routes and bypass domains to the VPN', () async {
     final scoped = ProviderContainer(
       overrides: [
@@ -1576,6 +1685,19 @@ void main() {
             mode: Mode.global,
             mixedPort: 8899,
             tun: state.tun.copyWith(enable: true),
+          ),
+        );
+    expect(container.read(setupPatchProvider), initial);
+
+    container
+        .read(networkSettingProvider.notifier)
+        .update(
+          (state) => state.copyWith(
+            authentication: const AuthenticationProps(
+              enable: true,
+              username: 'u',
+              password: 'p',
+            ),
           ),
         );
     expect(container.read(setupPatchProvider), initial);
