@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart' show ViewMode;
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -86,22 +87,20 @@ class ThemeManager extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     globalState.measure = MeasureScope.of(context);
-    return AppViewScope(
-      child: _AppMediaQuery(
+    return _AppMediaQuery(
+      child: RepaintBoundary(
         // Every rebuild outside a nearer LayoutBuilder, a route transition's
         // on each of its frames, relays this one out; the boundaries keep
         // that from repainting the app from the root.
-        child: RepaintBoundary(
-          child: LayoutBuilder(
-            builder: (_, constraints) {
-              ref
-                  .read(themeActionProvider.notifier)
-                  .updateViewSize(
-                    Size(constraints.maxWidth, constraints.maxHeight),
-                  );
-              return RepaintBoundary(child: _buildSystemUi(child));
-            },
-          ),
+        child: LayoutBuilder(
+          builder: (_, constraints) {
+            final size = constraints.biggest;
+            ref.read(themeActionProvider.notifier).updateViewSize(size);
+            return AppViewScope(
+              size: size,
+              child: RepaintBoundary(child: _buildSystemUi(child)),
+            );
+          },
         ),
       ),
     );
@@ -109,18 +108,19 @@ class ThemeManager extends ConsumerWidget {
 }
 
 class AppViewScope extends ConsumerWidget {
-  const AppViewScope({super.key, required this.child});
+  const AppViewScope({super.key, required this.size, required this.child});
 
+  final Size size;
   final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isMobile = ref.watch(isMobileViewProvider);
+    final isMobile = getViewMode(size.width) == ViewMode.mobile;
     final filledPrefixIcons = ref.watch(
       themeSettingProvider.select((state) => state.filledPrefixIcons),
     );
     return ViewScope(
-      size: ref.watch(viewSizeProvider),
+      size: size,
       isMobile: isMobile,
       windowControls: windowControlsOverPage(
         isMacOS: system.isMacOS,
@@ -156,10 +156,7 @@ class _AppMediaQuery extends ConsumerWidget {
         ? pageScale.clamp(minPageScale, maxPageScale).toDouble()
         : defaultPageScale;
     if ((effectiveScale - 1.0).abs() < 0.001) {
-      return MediaQuery(
-        data: mediaQueryData,
-        child: child,
-      );
+      return MediaQuery(data: mediaQueryData, child: child);
     }
     final originalSize = mediaQueryData.size;
     final scaledSize = originalSize / effectiveScale;

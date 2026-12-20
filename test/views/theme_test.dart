@@ -711,10 +711,7 @@ void main() {
       );
 
       await tester.tap(
-        find.descendant(
-          of: textScaleItem,
-          matching: find.byTooltip('Reset'),
-        ),
+        find.descendant(of: textScaleItem, matching: find.byTooltip('Reset')),
       );
       await tester.pumpAndSettle();
 
@@ -806,10 +803,7 @@ void main() {
       );
 
       await tester.tap(
-        find.descendant(
-          of: pageScaleItem,
-          matching: find.byTooltip('Reset'),
-        ),
+        find.descendant(of: pageScaleItem, matching: find.byTooltip('Reset')),
       );
       await tester.pumpAndSettle();
 

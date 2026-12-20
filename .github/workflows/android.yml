@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: '3.50.2'
+  FLUTTER_VERSION: '3.50.3'
   GO_VERSION: '1.27.3'
   NDK_VERSION: r28c
   CA_BUNDLE: cacert-2026-09-25.pem
@@ -41,7 +41,7 @@ jobs:
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: plugins/rust_api/rust
+          workspaces: plugins/native/rust
           cache-directories: .dart_tool/hooks_runner
 
       - uses: subosito/flutter-action@v2
@@ -91,7 +91,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            plugins/rust_api/rust
+            plugins/native/rust
             android/core/jni
             concord
           cache-directories: .dart_tool/hooks_runner

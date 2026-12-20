@@ -161,7 +161,7 @@ class _ThemePageScaleItemState extends ConsumerState<ThemePageScaleItem> {
     final scale = rawScale.isFinite
         ? rawScale.clamp(minPageScale, maxPageScale).toDouble()
         : defaultPageScale;
-    final percent = '${(scale * 100).round()}%';
+    final percent = scale.percentText;
     final level = context.raisedSurfaceLevel;
     final divisions = ((maxPageScale - minPageScale) / ThemePageScaleItem._step)
         .round();
@@ -176,7 +176,10 @@ class _ThemePageScaleItemState extends ConsumerState<ThemePageScaleItem> {
           ),
           actions: [
             if (pageScale != defaultPageScale)
-              ThemeResetButton(onPressed: () => _update(defaultPageScale)),
+              themeResetAction(
+                context,
+                onPressed: () => _update(defaultPageScale),
+              ),
           ],
         ),
         Padding(
