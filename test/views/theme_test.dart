@@ -625,8 +625,10 @@ void main() {
       expect(tester.widget<Slider>(textSlider).onChanged, isNull);
       await tester.tap(find.text('Custom'));
       await tester.pumpAndSettle();
+
       expect(readTheme().textScale.enable, isTrue);
       expect(tester.widget<Slider>(textSlider).onChanged, isNotNull);
+
       await tester.tap(find.text('Follow system'));
       await tester.pumpAndSettle();
       expect(readTheme().textScale.enable, isFalse);
@@ -642,16 +644,28 @@ void main() {
         final previewQuery = find
             .ancestor(of: find.text('Aa').last, matching: find.byType(MediaQuery))
             .first;
+
         expect(inScale(find.text('100%')), findsOneWidget);
-        expect(tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) / 10, closeTo(1.0, 1e-6));
-        final gesture = await tester.startGesture(tester.getCenter(inScale(find.byType(Slider))));
+        expect(
+          tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
+              10,
+          closeTo(1.0, 1e-6),
+        );
+
+        final gesture = await tester.startGesture(
+          tester.getCenter(inScale(find.byType(Slider))),
+        );
         await gesture.moveBy(const Offset(120, 0));
         await tester.pump();
-        final draftScale = tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) / 10;
+
+        final draftScale =
+            tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
+            10;
         expect(readTheme().textScale.scale, before);
         expect(draftScale, greaterThan(1.0));
         expect(inScale(find.text('100%')), findsNothing);
         expect(inScale(find.text('${(draftScale * 100).round()}%')), findsOneWidget);
+
         await gesture.up();
         await tester.pumpAndSettle();
         expect(readTheme().textScale.scale, closeTo(draftScale, 1e-6));
@@ -659,13 +673,19 @@ void main() {
     );
 
     testWidgets('resets a custom scale to 100%', (tester) async {
-      container.read(themeSettingProvider.notifier).update(
-        (state) => state.copyWith.textScale(enable: true, scale: 1.2),
-      );
+      container
+          .read(themeSettingProvider.notifier)
+          .update(
+            (state) => state.copyWith.textScale(enable: true, scale: 1.2),
+          );
+
       await pumpThemeView(tester);
+
       expect(inScale(find.text('120%')), findsOneWidget);
+
       await tester.tap(inScale(find.byTooltip('Reset')));
       await tester.pumpAndSettle();
+
       expect(readTheme().textScale.scale, 1);
       expect(inScale(find.text('100%')), findsOneWidget);
     });
