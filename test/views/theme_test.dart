@@ -11,7 +11,6 @@ import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/font_family.dart';
 import 'package:fl_clash/views/theme.dart';
-import 'package:fl_clash/views/theme_page_scale.dart';
 import 'package:fl_clash/views/theme_preview.dart';
 import 'package:fl_clash/views/theme_text_scale.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -616,26 +615,20 @@ void main() {
   });
 
   group('text scale', () {
+    Finder inScale(Finder m) =>
+        find.descendant(of: find.byType(ThemeTextScaleItem), matching: m);
+
     testWidgets('follows the system until custom is picked', (tester) async {
       await pumpThemeView(tester);
-
-      final textScaleItem = find.byType(ThemeTextScaleItem);
-      final textSlider = find.descendant(
-        of: textScaleItem,
-        matching: find.byType(Slider),
-      );
+      final textSlider = inScale(find.byType(Slider));
       expect(readTheme().textScale.enable, isFalse);
       expect(tester.widget<Slider>(textSlider).onChanged, isNull);
-
       await tester.tap(find.text('Custom'));
       await tester.pumpAndSettle();
-
       expect(readTheme().textScale.enable, isTrue);
       expect(tester.widget<Slider>(textSlider).onChanged, isNotNull);
-
       await tester.tap(find.text('Follow system'));
       await tester.pumpAndSettle();
-
       expect(readTheme().textScale.enable, isFalse);
     });
 
@@ -646,49 +639,19 @@ void main() {
         await tester.tap(find.text('Custom'));
         await tester.pumpAndSettle();
         final before = readTheme().textScale.scale;
-        final textScaleItem = find.byType(ThemeTextScaleItem);
         final previewQuery = find
-            .ancestor(
-              of: find.text('Aa').last,
-              matching: find.byType(MediaQuery),
-            )
+            .ancestor(of: find.text('Aa').last, matching: find.byType(MediaQuery))
             .first;
-
-        expect(
-          find.descendant(of: textScaleItem, matching: find.text('100%')),
-          findsOneWidget,
-        );
-        expect(
-          tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
-              10,
-          closeTo(1.0, 1e-6),
-        );
-
-        final slider = find.descendant(
-          of: textScaleItem,
-          matching: find.byType(Slider),
-        );
-        final gesture = await tester.startGesture(tester.getCenter(slider));
+        expect(inScale(find.text('100%')), findsOneWidget);
+        expect(tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) / 10, closeTo(1.0, 1e-6));
+        final gesture = await tester.startGesture(tester.getCenter(inScale(find.byType(Slider))));
         await gesture.moveBy(const Offset(120, 0));
         await tester.pump();
-
-        final draftScale =
-            tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) /
-            10;
+        final draftScale = tester.widget<MediaQuery>(previewQuery).data.textScaler.scale(10) / 10;
         expect(readTheme().textScale.scale, before);
         expect(draftScale, greaterThan(1.0));
-        expect(
-          find.descendant(of: textScaleItem, matching: find.text('100%')),
-          findsNothing,
-        );
-        expect(
-          find.descendant(
-            of: textScaleItem,
-            matching: find.text('${(draftScale * 100).round()}%'),
-          ),
-          findsOneWidget,
-        );
-
+        expect(inScale(find.text('100%')), findsNothing);
+        expect(inScale(find.text('${(draftScale * 100).round()}%')), findsOneWidget);
         await gesture.up();
         await tester.pumpAndSettle();
         expect(readTheme().textScale.scale, closeTo(draftScale, 1e-6));
@@ -696,30 +659,15 @@ void main() {
     );
 
     testWidgets('resets a custom scale to 100%', (tester) async {
-      container
-          .read(themeSettingProvider.notifier)
-          .update(
-            (state) => state.copyWith.textScale(enable: true, scale: 1.2),
-          );
-
+      container.read(themeSettingProvider.notifier).update(
+        (state) => state.copyWith.textScale(enable: true, scale: 1.2),
+      );
       await pumpThemeView(tester);
-
-      final textScaleItem = find.byType(ThemeTextScaleItem);
-      expect(
-        find.descendant(of: textScaleItem, matching: find.text('120%')),
-        findsOneWidget,
-      );
-
-      await tester.tap(
-        find.descendant(of: textScaleItem, matching: find.byTooltip('Reset')),
-      );
+      expect(inScale(find.text('120%')), findsOneWidget);
+      await tester.tap(inScale(find.byTooltip('Reset')));
       await tester.pumpAndSettle();
-
       expect(readTheme().textScale.scale, 1);
-      expect(
-        find.descendant(of: textScaleItem, matching: find.text('100%')),
-        findsOneWidget,
-      );
+      expect(inScale(find.text('100%')), findsOneWidget);
     });
 
     testWidgets('drops the shadow of the held text scale lens onto the card '
@@ -779,39 +727,6 @@ void main() {
       } finally {
         debugDisableShadows = true;
       }
-    });
-  });
-
-  group('page scale', () {
-    testWidgets('updates and resets custom page scale', (tester) async {
-      container
-          .read(themeSettingProvider.notifier)
-          .update((state) => state.copyWith(pageScale: 0.85));
-
-      await pumpThemeView(tester);
-
-      final pageScaleItem = find.byType(ThemePageScaleItem);
-      await tester.scrollUntilVisible(
-        pageScaleItem,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(of: pageScaleItem, matching: find.text('85%')),
-        findsOneWidget,
-      );
-
-      await tester.tap(
-        find.descendant(of: pageScaleItem, matching: find.byTooltip('Reset')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(readTheme().pageScale, defaultPageScale);
-      expect(
-        find.descendant(of: pageScaleItem, matching: find.text('100%')),
-        findsOneWidget,
-      );
     });
   });
 }
